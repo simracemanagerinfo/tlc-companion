@@ -1,6 +1,6 @@
 # Adattatore locale di eventi — contratto sperimentale v1
 
-**Stato:** specifica proposta. Non esiste ancora un produttore convalidato su Update 8. Il lettore dei salvataggi resta la sorgente primaria e indipendente. Nessuna mod installata, redistribuita o richiesta.
+**Stato:** validatore e accumulatore in memoria sperimentali implementati in `app/src/integration/eventAdapter.ts`. Non esiste ancora un produttore convalidato su Update 8. Il lettore dei salvataggi resta la sorgente primaria e indipendente. Nessuna mod installata, redistribuita o richiesta.
 
 ## Confine
 
@@ -69,6 +69,13 @@ Questo esempio non attribuisce il compito a test-location-a: mancano worldKey, s
 - Separare sessione live dal mondo e slot persistiti. Un mondo non verificato richiede conferma esplicita della continuità con lo snapshot. Non correlare per mera uguaglianza di ID o timestamp fra mondi. Caricamento più vecchio crea nuova cronologia.
 - Solo feed verificato e recente può fornire una proiezione provvisoria, esplicitamente indicata. TTL configurato con misure per capability, mai derivato da una costante arbitraria per inferire un evento. Interruzione/ritardo/ignoto: indicare dato non aggiornato, vista persistita conservata. Nessun evento live cambia stato autorevole dello snapshot né certifica copertura.
 - Stato persistito prevalente. Se un dato live differisce, mostrare differenza (solo se visibile per policy spoiler) e mantenere le fonti separate. Un completamento persistito non torna in corso per un pacchetto tardivo.
+
+## Stato del modulo sperimentale
+
+- API pure `parseEnvelope(Uint8Array | string)`, `createAdapterState()`, `applyEnvelope(state, envelope)`, `acceptEnvelope(state, input)`: convalidano l’intera busta e riducono osservazioni in uno stato locale in memoria, separato da Snapshot e Catalog. Non leggono file o rete e non scrivono nel gioco. L’adattatore **non è collegato automaticamente al runtime desktop**. Il futuro lettore file e il database devono applicare stabilità, transazione persistente, TTL, conferma mondo e proiezione spoiler prima dell’utilizzo.
+- Stessa sessione: identità produttore, versione, build, worldKey e capability immutabili; un cambio richiede nuovo sessionId. Conflitto su seq o identità isola l’intera sessione senza accettare parte della busta. Osservazioni tardive conservano solo evidenza storica; `highWater` non diminuisce. Gli intervalli mancanti sono compressi, non array di seq. Regressione dell’orologio entro la stessa timeBasis marca incertezza.
+- Per evitare accumulo indefinito: 16 sessioni, 10.000 eventi per sessione e 20.000 complessivi in memoria. Superamento restituisce `limitExceeded` senza eviction silenziosa e senza perdere dedup. Prima di un feed reale prolungato serve persistenza e back-pressure esplicita, non un reset automatico.
+- Test: `cd app && node --test tests/eventAdapter.test.mjs` (Node 24 nativo per TypeScript). 23 casi sintetici verificati sul cloud Linux con Node 24.24.0, typecheck strict ES2022 superato. Nessuna prova del gioco o di avvio Windows. I test su effettiva lettura file stabile, TTL, persistenza, correlazione e policy spoiler end-to-end appartengono all’integrazione applicativa successiva.
 
 ## Correlazione e protezione spoiler
 
