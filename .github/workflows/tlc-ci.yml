@@ -1,0 +1,146 @@
+name: TLC candidate (no publication)
+
+on:
+  push:
+    branches:
+      - 'dot/tlc-72h-20261226'
+    paths:
+      - 'app/**'
+      - 'parser/**'
+      - 'decoder/**'
+      - 'qa/**'
+      - '.github/workflows/tlc-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tlc-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-candidate:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Check public checkout
+        run: |
+          python qa/privacy_gate.py
+          if ($LASTEXITCODE -ne 0) { throw "Public privacy gate failed" }
+          python -m unittest discover -s qa -v
+      - name: Parser synthetic tests
+        run: python -m unittest discover -s parser/tests -v
+      - name: Build and test Rust Kraken helper
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw "Rust toolchain install failed" }
+          cargo +1.101.0 test --locked --manifest-path decoder/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "Decoder unit tests failed" }
+          cargo +1.101.0 build --locked --release --manifest-path decoder/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "Decoder build failed" }
+          if (-not (Test-Path decoder/target/release/tlc-kraken-decoder.exe)) { throw "Decoder EXE missing" }
+      - name: Build parser executable
+        run: |
+          python -m pip install --disable-pip-version-check pyinstaller==6.22.3
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller install failed" }
+          python -m PyInstaller --clean --noconfirm --onefile --name tlc-save-reader --paths . parser/cli.py
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed" }
+          if (-not (Test-Path dist/tlc-save-reader.exe)) { throw "Parser EXE missing" }
+      - name: Generate and read synthetic GVAS
+        shell: pwsh
+        run: |
+          $raw = Join-Path $env:RUNNER_TEMP 'tlc-synthetic-raw.sav'
+          $save = Join-Path $env:RUNNER_TEMP 'tlc-synthetic-stored.sav'
+          python parser/tests/make_fixture.py --out $raw
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic GVAS creation failed" }
+          python qa/make_stored_container.py --input $raw --output $save
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic stored container creation failed" }
+          $before = (Get-FileHash $save -Algorithm SHA256).Hash
+          $json = & dist/tlc-save-reader.exe snapshot --save $save --decoder decoder/target/release/tlc-kraken-decoder.exe
+          if ($LASTEXITCODE -ne 0) { throw "Packaged parser synthetic read failed" }
+          $snapshot = $json | ConvertFrom-Json
+          if ($snapshot.schemaVersion -ne 1 -or $snapshot.quests.Count -ne 2 -or $snapshot.discoveries.locations.Count -ne 2) { throw "Unexpected snapshot content" }
+          if ((Get-FileHash $save -Algorithm SHA256).Hash -ne $before) { throw "Input modified" }
+          "TLC_SMOKE_SAVE=$save" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: App test and build
+        run: |
+          npm --prefix app ci
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+          npm --prefix app test
+          if ($LASTEXITCODE -ne 0) { throw "App tests failed" }
+          npm --prefix app run typecheck
+          if ($LASTEXITCODE -ne 0) { throw "App typecheck failed" }
+          npm --prefix app run build
+          if ($LASTEXITCODE -ne 0) { throw "App build failed" }
+      - name: Include independently built parser
+        run: |
+          New-Item -ItemType Directory -Force app/resources | Out-Null
+          Copy-Item dist/tlc-save-reader.exe app/resources/tlc-save-reader.exe
+          Copy-Item decoder/target/release/tlc-kraken-decoder.exe app/resources/tlc-kraken-decoder.exe
+          New-Item -ItemType Directory -Force app/resources/decoder-licenses | Out-Null
+          Copy-Item decoder/licenses/* app/resources/decoder-licenses/
+          $pythonPrefix = python -c "import sys; print(sys.prefix)"
+          $pythonLicense = Join-Path $pythonPrefix 'LICENSE.txt'
+          if (-not (Test-Path $pythonLicense)) { $pythonLicense = Join-Path $pythonPrefix 'LICENSE' }
+          if (-not (Test-Path $pythonLicense)) { throw "Python runtime license missing" }
+          Copy-Item $pythonLicense app/resources/python-license.txt
+      - name: Electron application smoke
+        run: npm --prefix app run smoke
+      - name: Build unpublished candidate
+        run: npm --prefix app run package -- --publish never
+      - name: Launch unpacked application and import GVAS through bundled parser
+        shell: pwsh
+        run: |
+          $exe = Join-Path (Get-Location) 'app/release/win-unpacked/TLC Companion.exe'
+          if (-not (Test-Path $exe)) { throw "Unpacked app executable missing" }
+          foreach ($member in @("tlc-save-reader.exe", "tlc-kraken-decoder.exe", "python-license.txt", "decoder-licenses/lztans-LICENSE-MIT", "decoder-licenses/lztans-LICENSE-APACHE", "THIRD_PARTY_NOTICES.md")) {
+            if (-not (Test-Path (Join-Path "app/release/win-unpacked/resources" $member))) { throw "Required packaged resource missing: $member" }
+          }
+          $arguments = @('--smoke-save', ('"{0}"' -f $env:TLC_SMOKE_SAVE))
+          $before = (Get-FileHash $env:TLC_SMOKE_SAVE -Algorithm SHA256).Hash
+          $process = Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Packaged UI smoke failed: $($process.ExitCode)" }
+          if ((Get-FileHash $env:TLC_SMOKE_SAVE -Algorithm SHA256).Hash -ne $before) { throw "Packaged UI modified synthetic input" }
+      - name: Verify package and stage candidates
+        shell: pwsh
+        run: |
+          python qa/privacy_gate.py --directory app/release/win-unpacked
+          if ($LASTEXITCODE -ne 0) { throw "Privacy gate failed" }
+          New-Item -ItemType Directory -Force candidate | Out-Null
+          $packages = @(Get-ChildItem app/release -File | Where-Object { $_.Extension -in @('.exe','.msix','.appx') })
+          if ($packages.Count -eq 0) { throw "No Windows package produced" }
+          foreach ($package in $packages) {
+            if ($package.Extension -in @('.msix','.appx')) {
+              python qa/privacy_gate.py --package $package.FullName
+              if ($LASTEXITCODE -ne 0) { throw "Package privacy gate failed" }
+            }
+            Copy-Item $package.FullName candidate/
+          }
+          Get-ChildItem candidate -File | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding utf8 candidate/SHA256SUMS.txt
+          @(
+            "Commit: ${{ github.sha }}"
+            "Workflow: ${{ github.run_id }}"
+            "Synthetic Windows tests only; real private saves and live game not tested in CI."
+            "Unsigned candidate, not an authorized release. Bundled decoder lztans 0.1.1; Windows smoke uses synthetic stored Kraken frames, not real game saves."
+          ) | Set-Content -Encoding utf8 candidate/BUILD-INFO.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: tlc-windows-candidate-${{ github.sha }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
