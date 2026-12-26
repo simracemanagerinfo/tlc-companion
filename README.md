@@ -2,7 +2,7 @@
 
 Uno strumento indipendente per chi gioca a *The Last Caretaker* su Windows. La domanda a cui vogliamo rispondere è «Posso lasciare questa piattaforma o mi manca ancora qualcosa?».
 
-**Stato del progetto** · Alpha sperimentale in sviluppo. Il lettore offline, il decoder autonomo, il database locale e l'interfaccia sono implementati; il collaudo Windows e il catalogo reale per località sono ancora da validare. Nessuna release pubblicata.
+**Stato del progetto** · **Alpha 0.1.0-alpha.2**: lettore offline, decoder autonomo, database e UI implementati. Build, 102 test automatici e smoke dell'EXE portatile su Windows con fixture sintetiche verificati; il catalogo reale per località resta da validare. Nessuna release pubblicata.
 
 ## Cosa vedrà il giocatore
 
@@ -19,8 +19,8 @@ Una visita, l'avvio di una missione e il completamento di un obiettivo sono even
 - Il decoder Kraken è un helper autonomo con dipendenza lztans 0.1.1; vedere [decoder](decoder/README.md) per provenienza e condizioni della dipendenza. Non richiede una mod del gioco.
 - Associazioni locali personali di missione o obiettivo: il valore grezzo di un task **non** è uno stato di completamento. L'editor non è un catalogo completo verificato.
 - La mappa mostra soltanto coordinate verificate. In mancanza di coordinate, la lista conserva le località scoperte con etichette neutre e alias privati opzionali.
-- Adattatori di eventi e Watchkeeper sperimentali, non attivati nel runtime. Nessuna integrazione ufficiale provata e nessun dato condiviso con modalità online.
-- [Istruzioni di sviluppo](app/README.md). La CI costruisce candidati sperimentali, senza release automatiche. Le evidenze Windows da una fixture sintetica non sostituiscono il collaudo di una vera associazione missione-luogo.
+- Adattatori di eventi sperimentali. Import manuale locale del JSON Watchkeeper in Impostazioni (solo aggregati, memoria, forget); nessuna relazione o stato autorevole dedotto, nessuna mod installata, nessun feed live verificato.
+- [Istruzioni di sviluppo](app/README.md). La [CI Windows di Alpha 2](https://github.com/simracemanagerinfo/tlc-companion/actions/runs/51975041470) ha verificato l'avvio nativo del portable EXE e l'import di fixture sintetiche (save e Watchkeeper). Il pacchetto MSIX dev non firmato è stato creato e l'archivio verificato, ma non installato. La CI costruisce candidati sperimentali, senza release automatiche. Le evidenze Windows da una fixture sintetica non sostituiscono il collaudo di una vera associazione missione-luogo.
 
 ## Documentazione
 
