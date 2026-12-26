@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
-import {existsSync} from 'node:fs';
+import {existsSync,mkdtempSync} from 'node:fs';
 import {Store} from './store.mjs';
 import {demoSnapshot} from './demo.mjs';
 import {discoverSaves,readSave} from './reader.mjs';
@@ -34,7 +34,8 @@ if(smokeMode){
   process.on('unhandledRejection',()=>smokeExit(1,'unhandled_rejection'));
   smokeTimer=setTimeout(()=>smokeExit(1,'timeout_60s'),60000);
   smokeLog('entry');
-  app.setPath('userData',await fs.mkdtemp(path.join(os.tmpdir(),'tlc-smoke-')));
+  app.setPath('userData',mkdtempSync(path.join(os.tmpdir(),'tlc-smoke-')));
+  smokeLog('test_path');
 }
 let db, demoDb, win, world=null, demo=false, selection=null, watch=null, stamp=null, timer=null, busy=false, latestError=null, decoder=null;
 let settings={language:'it',spoilers:true};
@@ -134,7 +135,11 @@ function register() {
     if(r.response===1){stopWatch();db.deleteWorld(world);world=null;db.set('activeWorld',null);selection=null;}return state();
   });
 }
-await app.whenReady();
+// Electron evaluates the ES module before application readiness. A top-level
+// await of app.whenReady() can deadlock the main entry module before the ready
+// event. Register the continuation synchronously; do not await it at module scope.
+smokeLog('waiting_ready');
+app.whenReady().then(async()=>{
 smokeLog('ready');
 db=new Store(path.join(app.getPath('userData'),'companion.sqlite'));demoDb=new Store(':memory:');
 smokeLog('database');
@@ -186,4 +191,11 @@ if(smokeMode){
    smokeLog('detail_rendered');smokeExit(0,smokeFile?'synthetic_file_imported_and_rendered':'synthetic_demo_rendered');
  }catch(e){smokeExit(1,['parser_import_failed','renderer_not_ready','renderer_projection_missing','detail_missing'].includes(e?.message)?e.message:'smoke_failed');}
 }
+}).catch(()=>{
+  if(smokeMode){smokeExit(1,'startup_failed');return;}
+  // Keep the original error and paths out of the visible diagnostic, and never
+  // reset or delete user data as a startup recovery step.
+  dialog.showErrorBox('TLC Companion','Impossibile avviare TLC Companion / Unable to start TLC Companion. I dati locali sono conservati / Local data is preserved.');
+  app.exit(1);
+});
 app.on('window-all-closed',()=>{stopWatch();db?.close();demoDb?.close();app.quit();});
