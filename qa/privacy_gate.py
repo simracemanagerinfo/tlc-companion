@@ -53,6 +53,17 @@ def check_repo(root: pathlib.Path) -> int:
             count += 1
     return count
 
+def check_directory(path: pathlib.Path) -> int:
+    if not path.is_dir():
+        raise ValueError("unpacked candidate directory missing")
+    count = 0
+    for entry in path.rglob("*"):
+        if entry.is_symlink():
+            count += 1
+        elif entry.is_file() and (suspicious_name(entry.relative_to(path).as_posix()) or suspicious_data(entry)):
+            count += 1
+    return count
+
 def check_package(path: pathlib.Path) -> int:
     if path.suffix.lower() not in {".zip", ".msix", ".appx"}:
         raise ValueError("use a ZIP/MSIX/APPX archive; opaque EXE needs separate packaging review")
@@ -63,14 +74,17 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", type=pathlib.Path, default=pathlib.Path.cwd())
     p.add_argument("--package", type=pathlib.Path, action="append", default=[])
+    p.add_argument("--directory", type=pathlib.Path, action="append", default=[])
     a = p.parse_args()
     count = check_repo(a.root)
     for package in a.package:
         count += check_package(package)
+    for directory in a.directory:
+        count += check_directory(directory)
     if count:
         print(f"Privacy gate FAILED ({count} suspicious entries; paths omitted).", file=sys.stderr)
         return 1
-    print("Privacy gate passed (tracked paths, direct save header, text Steam IDs, archive entry names).")
+    print("Privacy gate passed (tracked/unpacked paths, direct save header, text Steam IDs, archive entry names).")
     return 0
 
 if __name__ == "__main__":
