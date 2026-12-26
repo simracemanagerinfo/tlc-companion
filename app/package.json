@@ -1,0 +1,78 @@
+{
+  "name": "tlc-companion",
+  "version": "0.1.0-alpha.1",
+  "description": "Independent, offline progress companion for The Last Caretaker",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "start": "electron .",
+    "dev": "npm run build && npm run start",
+    "smoke": "electron . --smoke",
+    "package": "electron-builder --win portable --x64"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "vite": "8.4.6",
+    "typescript": "7.1.2",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0"
+  },
+  "build": {
+    "appId": "it.gamefacility.tlccompanion",
+    "productName": "TLC Companion",
+    "artifactName": "TLC-Companion-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "main.mjs",
+      "preload.cjs",
+      "core.mjs",
+      "store.mjs",
+      "demo.mjs",
+      "reader.mjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/tlc-save-reader.exe",
+        "to": "tlc-save-reader.exe"
+      },
+      {
+        "from": "resources/tlc-kraken-decoder.exe",
+        "to": "tlc-kraken-decoder.exe"
+      },
+      {
+        "from": "resources/THIRD_PARTY_NOTICES.md",
+        "to": "THIRD_PARTY_NOTICES.md"
+      },
+      {
+        "from": "resources/decoder-licenses",
+        "to": "decoder-licenses"
+      },
+      {
+        "from": "resources/python-license.txt",
+        "to": "python-license.txt"
+      }
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "signAndEditExecutable": false
+    }
+  }
+}
