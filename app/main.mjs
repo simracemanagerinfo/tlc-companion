@@ -8,11 +8,16 @@ import {existsSync,mkdtempSync} from 'node:fs';
 import {Store} from './store.mjs';
 import {demoSnapshot} from './demo.mjs';
 import {discoverSaves,readSave} from './reader.mjs';
+import {WatchkeeperMemory} from './watchkeeperReader.mjs';
+import {writeSmokeMarker} from './smokeMarker.mjs';
 const here=path.dirname(fileURLToPath(import.meta.url));
 const smoke=process.argv.includes('--smoke');
 const smokeIdx=process.argv.indexOf('--smoke-save');
 const smokeFile=smokeIdx>=0?process.argv[smokeIdx+1]:null;
-const smokeMode=smoke||!!smokeFile;
+const wkSmokeIdx=process.argv.indexOf('--smoke-watchkeeper');
+const wkSmokeFile=wkSmokeIdx>=0?process.argv[wkSmokeIdx+1]:null;
+const smokeMode=smoke||smokeIdx>=0||wkSmokeIdx>=0;
+const markerRequested=smoke||smokeIdx>=0;
 let smokeStage='entry',smokeTimer=null,smokeEnded=false,smokeFirstIPC=false;
 function smokeLog(stage){
   if(!smokeMode)return;
@@ -22,6 +27,12 @@ function smokeLog(stage){
 function smokeExit(code,reason){
   if(smokeEnded)return;
   smokeEnded=true;clearTimeout(smokeTimer);
+  // Only an explicit smoke flag plus CI's opt-in path may create a result.
+  // The marker is new, generic and fail-closed; a normal launch never writes it.
+  if(markerRequested&&process.env.TLC_SMOKE_RESULT_PATH){
+    try{writeSmokeMarker(process.env.TLC_SMOKE_RESULT_PATH,code?'FAIL':'PASS',smokeStage);}
+    catch{code=1;reason='result_marker_failed';}
+  }
   try{(code?process.stderr:process.stdout).write('TLC_SMOKE '+(code?'FAIL '+reason+' stage='+smokeStage:'PASS '+reason)+'\n');}catch{}
   // Normal app lifecycle is unchanged; force a nonzero exit if Electron's smoke shutdown hangs.
   const exitTimer=setTimeout(()=>{try{process.stderr.write('TLC_SMOKE FAIL shutdown_timeout\n');}catch{}process.exit(1);},3000);
@@ -36,10 +47,13 @@ if(smokeMode){
   smokeLog('entry');
   app.setPath('userData',mkdtempSync(path.join(os.tmpdir(),'tlc-smoke-')));
   smokeLog('test_path');
+  if((smokeIdx>=0&&!smokeFile)||(wkSmokeIdx>=0&&!wkSmokeFile))smokeExit(1,'missing_fixture');
 }
 let db, demoDb, win, world=null, demo=false, selection=null, watch=null, stamp=null, timer=null, busy=false, latestError=null, decoder=null;
 let settings={language:'it',spoilers:true};
 let slots=new Map(),failedStamp=null,failedAttempts=0;
+const watchkeeperMemory=new WatchkeeperMemory();
+let wkSelecting=false;
 const currentStore=()=>demo?demoDb:db;
 const decoderName=process.platform==='win32'?'tlc-kraken-decoder.exe':'tlc-kraken-decoder';
 const bundledDecoder=()=>[app.isPackaged?path.join(process.resourcesPath,decoderName):path.join(here,'resources',decoderName),...(app.isPackaged?[]:[path.resolve(here,'..','decoder','target','release',decoderName)])].find(p=>existsSync(p))??null;
@@ -48,7 +62,7 @@ const readerOptions=()=>({command:app.isPackaged?path.join(process.resourcesPath
 function state() {
   const store=currentStore();
   return {settings,worlds:db.worlds(),world,demo,selection:!!selection,watch:!!watch,busy,decoder:!!decoder,decoderBundled:!!bundledDecoder(),error:latestError,
-    view:store.view(world,settings)};
+    view:store.view(world,settings),watchkeeper:{...watchkeeperMemory.view(),busy:wkSelecting||watchkeeperMemory.busy}};
 }
 const changed=()=>{if(win&&!win.isDestroyed())win.webContents.send('tlc:changed');};
 const safeCode=e=>['invalid_save','unstable','reader_unavailable','reader_timeout','reader_failed','reader_invalid','invalid_snapshot','invalid_relation','duplicate_relation','evidence_required','unknown_world','watch_failed','stale_snapshot','mutation_busy'].includes(e?.message)?e.message:'unexpected';
@@ -129,6 +143,19 @@ function register() {
     if(!r.canceled){decoder=r.filePaths[0];db.set('decoder',decoder);}return state();
   });
   handle('decoder-clear',()=>{if(!busy){decoder=null;db.set('decoder',null);}return state();});
+  handle('watchkeeper-pick',async()=>{
+    if(wkSelecting||watchkeeperMemory.busy)return state();
+    wkSelecting=true;changed();
+    try{
+      const r=await dialog.showOpenDialog(win,{properties:['openFile'],
+        title:settings.language==='it'?'Importa osservazione Watchkeeper (JSON locale)':'Import Watchkeeper observation (local JSON)',
+        filters:[{name:'JSON',extensions:['json']}]});
+      if(!r.canceled&&r.filePaths.length===1)await watchkeeperMemory.importFile(r.filePaths[0]);
+    }catch{watchkeeperMemory.unavailable();}
+    finally{wkSelecting=false;changed();}
+    return state();
+  });
+  handle('watchkeeper-forget',()=>{if(!wkSelecting&&!watchkeeperMemory.busy)watchkeeperMemory.forget();return state();});
   handle('delete-world',async()=>{
     if(!world||busy||demo)return state();const r=await dialog.showMessageBox(win,{type:'warning',buttons:settings.language==='it'?['Annulla','Cancella dati locali']:['Cancel','Delete local data'],defaultId:0,cancelId:0,
       message:settings.language==='it'?'Eliminare solo i dati della partita in TLC Companion?':'Delete only the local TLC Companion world data?'});
@@ -188,8 +215,32 @@ if(smokeMode){
      if(hasDetails)break;await new Promise(r=>setTimeout(r,200));
    }
    if(!hasDetails)throw new Error('detail_missing');
-   smokeLog('detail_rendered');smokeExit(0,smokeFile?'synthetic_file_imported_and_rendered':'synthetic_demo_rendered');
- }catch(e){smokeExit(1,['parser_import_failed','renderer_not_ready','renderer_projection_missing','detail_missing'].includes(e?.message)?e.message:'smoke_failed');}
+   smokeLog('detail_rendered');
+   if(wkSmokeFile){
+     // CI-only synthetic fixture. Same bounded file reader and in-memory model as
+     // the manual chooser; no mod process, DB merge, or external access.
+     const previous=JSON.stringify(currentStore().view(world,settings));
+     const observation=await watchkeeperMemory.importFile(path.resolve(wkSmokeFile));
+     if(observation.error||!observation.summary||observation.summary.questRecords===null||observation.summary.taskRecords===null||
+        JSON.stringify(currentStore().view(world,settings))!==previous)throw new Error('watchkeeper_import_failed');
+     changed();await win.webContents.executeJavaScript('document.querySelector("[data-testid=settings]").click()');
+     let shown=false;
+     for(let i=0;i<50;i++){
+       shown=await win.webContents.executeJavaScript('Boolean(document.querySelector("[data-testid=watchkeeper-summary]"))');
+       if(shown)break;await new Promise(r=>setTimeout(r,200));
+     }
+     if(!shown)throw new Error('watchkeeper_not_rendered');
+     await win.webContents.executeJavaScript('document.querySelector("[data-testid=watchkeeper-forget]").click()');
+     let forgotten=false;
+     for(let i=0;i<50;i++){
+       forgotten=watchkeeperMemory.view().summary===null&&await win.webContents.executeJavaScript('!document.querySelector("[data-testid=watchkeeper-summary]")');
+       if(forgotten)break;await new Promise(r=>setTimeout(r,200));
+     }
+     if(!forgotten||JSON.stringify(currentStore().view(world,settings))!==previous)throw new Error('watchkeeper_forget_failed');
+     smokeLog('watchkeeper_rendered_and_forgotten');
+   }
+   smokeExit(0,smokeFile?'synthetic_file_imported_and_rendered':'synthetic_demo_rendered');
+ }catch(e){smokeExit(1,['parser_import_failed','renderer_not_ready','renderer_projection_missing','detail_missing','watchkeeper_import_failed','watchkeeper_not_rendered','watchkeeper_forget_failed'].includes(e?.message)?e.message:'smoke_failed');}
 }
 }).catch(()=>{
   if(smokeMode){smokeExit(1,'startup_failed');return;}

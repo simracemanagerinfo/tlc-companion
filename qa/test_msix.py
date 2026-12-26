@@ -46,7 +46,7 @@ class MsixTests(unittest.TestCase):
     def test_archive_has_all_resources(self):
         path=self.root/'dev.msix'
         with zipfile.ZipFile(path,"w") as archive:
-            for name in ["AppxManifest.xml","AppxBlockMap.xml","TLC Companion.exe","resources/tlc-save-reader.exe","resources/tlc-kraken-decoder.exe"]:
+            for name in ["AppxManifest.xml","AppxBlockMap.xml","TLC%20Companion.exe","resources/tlc-save-reader.exe","resources/tlc-kraken-decoder.exe"]:
                 archive.writestr(name,b"synthetic")
         check_archive(path)
         with zipfile.ZipFile(path,"a") as archive: archive.writestr("AppxSignature.p7x",b"synthetic")

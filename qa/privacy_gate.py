@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import zipfile
+from urllib.parse import unquote
 
 STEAM_ID = re.compile(rb"(?<![0-9])7656119[0-9]{10}(?![0-9])")
 SAVE_MAGIC = (b"GVAS", bytes.fromhex("c1832a9e22222222"))
@@ -68,7 +69,7 @@ def check_package(path: pathlib.Path) -> int:
     if path.suffix.lower() not in {".zip", ".msix", ".appx"}:
         raise ValueError("use a ZIP/MSIX/APPX archive; opaque EXE needs separate packaging review")
     with zipfile.ZipFile(path) as archive:
-        return sum(suspicious_name(entry.filename) for entry in archive.infolist())
+        return sum(suspicious_name(entry.filename) or suspicious_name(unquote(entry.filename, errors="strict")) for entry in archive.infolist())
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)

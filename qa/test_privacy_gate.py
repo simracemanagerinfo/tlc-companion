@@ -42,7 +42,8 @@ class PrivacyGateTests(unittest.TestCase):
         with zipfile.ZipFile(path, "w") as archive:
             archive.writestr("app.exe", "synthetic mock")
             archive.writestr("data.sav", "synthetic marker")
-        self.assertEqual(check_package(path), 1)
+            archive.writestr("second%2Esav", "synthetic marker")
+        self.assertEqual(check_package(path), 2)
 
 if __name__ == "__main__":
     unittest.main()

@@ -74,6 +74,10 @@ jobs:
           if ($snapshot.schemaVersion -ne 1 -or $snapshot.quests.Count -ne 2 -or $snapshot.discoveries.locations.Count -ne 2) { throw "Unexpected snapshot content" }
           if ((Get-FileHash $save -Algorithm SHA256).Hash -ne $before) { throw "Input modified" }
           "TLC_SMOKE_SAVE=$save" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $wk = Join-Path $env:RUNNER_TEMP 'tlc-synthetic-watchkeeper.json'
+          node app/scripts/make-watchkeeper-fixture.mjs $wk
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic Watchkeeper fixture generation failed" }
+          "TLC_SMOKE_WK=$wk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: App test and build
         run: |
           npm --prefix app ci
@@ -98,7 +102,7 @@ jobs:
           Copy-Item $pythonLicense app/resources/python-license.txt
       - name: Electron application smoke
         timeout-minutes: 3
-        run: npm --prefix app run smoke
+        run: npm --prefix app run smoke -- --smoke-watchkeeper "$env:TLC_SMOKE_WK"
       - name: Build unpublished candidate
         timeout-minutes: 12
         run: npm --prefix app run package -- --publish never
@@ -111,18 +115,41 @@ jobs:
           foreach ($member in @("tlc-save-reader.exe", "tlc-kraken-decoder.exe", "python-license.txt", "decoder-licenses/lztans-LICENSE-MIT", "decoder-licenses/lztans-LICENSE-APACHE", "THIRD_PARTY_NOTICES.md")) {
             if (-not (Test-Path (Join-Path "app/release/win-unpacked/resources" $member))) { throw "Required packaged resource missing: $member" }
           }
-          $arguments = @('--smoke-save', ('"{0}"' -f $env:TLC_SMOKE_SAVE))
+          $env:TLC_SMOKE_RESULT_PATH = Join-Path $env:RUNNER_TEMP 'tlc-unpacked-smoke-result.json'
+          $arguments = @('--smoke-save', ('"{0}"' -f $env:TLC_SMOKE_SAVE), '--smoke-watchkeeper', ('"{0}"' -f $env:TLC_SMOKE_WK))
+          $wkBefore = (Get-FileHash $env:TLC_SMOKE_WK -Algorithm SHA256).Hash
           $before = (Get-FileHash $env:TLC_SMOKE_SAVE -Algorithm SHA256).Hash
           $process = Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Packaged UI smoke failed: $($process.ExitCode)" }
           if ((Get-FileHash $env:TLC_SMOKE_SAVE -Algorithm SHA256).Hash -ne $before) { throw "Packaged UI modified synthetic input" }
+          if ((Get-FileHash $env:TLC_SMOKE_WK -Algorithm SHA256).Hash -ne $wkBefore) { throw "Packaged UI modified Watchkeeper input" }
+          if (-not (Test-Path $env:TLC_SMOKE_RESULT_PATH)) { throw "Unpacked smoke marker missing" }
+          $marker = Get-Content $env:TLC_SMOKE_RESULT_PATH -Raw | ConvertFrom-Json
+          if ($marker.status -ne 'PASS' -or $marker.phase -ne 'watchkeeper_rendered_and_forgotten') { throw "Unpacked app marker failed" }
+      - name: Launch distributable portable EXE (fixture and Watchkeeper)
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $portable = @(Get-ChildItem app/release -Filter '*.exe' -File)
+          if ($portable.Count -ne 1) { throw "Expected one portable EXE" }
+          $env:TLC_SMOKE_RESULT_PATH = Join-Path $env:RUNNER_TEMP 'tlc-portable-smoke-result.json'
+          $arguments = @('--smoke-save', ('"{0}"' -f $env:TLC_SMOKE_SAVE), '--smoke-watchkeeper', ('"{0}"' -f $env:TLC_SMOKE_WK))
+          $before = (Get-FileHash $env:TLC_SMOKE_SAVE -Algorithm SHA256).Hash
+          $wkBefore = (Get-FileHash $env:TLC_SMOKE_WK -Algorithm SHA256).Hash
+          $p = Start-Process -FilePath $portable[0].FullName -ArgumentList $arguments -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Portable smoke process failed: $($p.ExitCode)" }
+          if (-not (Test-Path $env:TLC_SMOKE_RESULT_PATH)) { throw "Portable smoke marker missing" }
+          $marker = Get-Content $env:TLC_SMOKE_RESULT_PATH -Raw | ConvertFrom-Json
+          if ($marker.status -ne 'PASS' -or $marker.phase -ne 'watchkeeper_rendered_and_forgotten') { throw "Portable app marker failed" }
+          if ((Get-FileHash $env:TLC_SMOKE_SAVE -Algorithm SHA256).Hash -ne $before) { throw "Portable UI modified save input" }
+          if ((Get-FileHash $env:TLC_SMOKE_WK -Algorithm SHA256).Hash -ne $wkBefore) { throw "Portable UI modified Watchkeeper input" }
       - name: Build unsigned MSIX development candidate (optional)
         timeout-minutes: 6
         continue-on-error: true
         shell: pwsh
         run: |
           "MSIX build attempted, not yet verified" | Set-Content -Encoding utf8 app/release/MSIX-STATUS.txt
-          python qa/build_msix.py --source app/release/win-unpacked --output app/release/TLC-Companion-Dev-unsigned.msix
+          python qa/build_msix.py --source app/release/win-unpacked --output app/release/TLC-Companion-Dev-unsigned.msix --version 0.1.0.2
           if ($LASTEXITCODE -ne 0) {
             "MSIX NOT VERIFIED: build or archive validation failed" | Set-Content -Encoding utf8 app/release/MSIX-STATUS.txt
             throw "Optional MSIX build failed; portable candidate remains separate"
@@ -155,7 +182,7 @@ jobs:
             "Commit: ${{ github.sha }}"
             "Workflow: ${{ github.run_id }}"
             "Synthetic Windows tests only; real private saves and live game not tested in CI."
-            "Unsigned candidate, not an authorized release. Bundled decoder lztans 0.1.1; Windows smoke uses synthetic stored Kraken frames, not real game saves."
+            "Unsigned candidate, not an authorized release. Bundled decoder lztans 0.1.1; Windows unpacked and portable smoke use synthetic stored Kraken frames and synthetic Watchkeeper JSON, not real game saves or live mod data."
           ) | Set-Content -Encoding utf8 candidate/BUILD-INFO.txt
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

@@ -11,14 +11,16 @@ type TaskObservation={key:string;label:string;rawValue:number;status:'unknown'};
 type Quest={key:string;label:string;status:Status;taskCount:number;tasks:TaskObservation[]};
 type View={revision:number|null;snapshot:{gameBuild:string;formatVersion:number;savedAt:string|null;source:string;warnings:number}|null;locations:POI[];quests:Quest[];globalQuests:Quest[];
  totals:{locations:number;quests:number;complete:number;open:number;unknown:number;items:number;scans:number};comparison:{activated?:number;completed?:number;newLocations?:number;reason?:string}|null};
-type State={settings:Settings;worlds:{id:string;label:string}[];world:string|null;demo:boolean;selection:boolean;watch:boolean;busy:boolean;decoder:boolean;decoderBundled:boolean;error:string|null;view:View;needsNewWorld?:boolean};
+type WatchkeeperSummary={source:'watchkeeper-export';contract:'0.1.0-beta.12';verification:'unverified';importedAt:string;questRecords:number|null;taskRecords:number|null;playerPositionPresent:boolean;shipPositionPresent:boolean;positionFrame:'unverified';gameBuildVerified:false;worldVerified:false};
+type WatchkeeperState={summary:WatchkeeperSummary|null;error:string|null;busy:boolean};
+type State={watchkeeper:WatchkeeperState;settings:Settings;worlds:{id:string;label:string}[];world:string|null;demo:boolean;selection:boolean;watch:boolean;busy:boolean;decoder:boolean;decoderBundled:boolean;error:string|null;view:View;needsNewWorld?:boolean};
 type Slot={id:string;profile:number;slot:number;mtimeMs:number;size:number};
 type ProjectionRef={worldId:string|null;revision:number|null};
 type Draft=ProjectionRef&{poiKey:string;questKey:string;taskKey:string|null;role:Role;evidence:string};
 type Api={state:()=>Promise<State>;setSettings:(v:Settings)=>Promise<State>;selectWorld:(id:string)=>Promise<State>;pickSave:()=>Promise<State>;
  discover:()=>Promise<Slot[]>;chooseSave:(id:string)=>Promise<State>;importSave:(v:{newWorld:boolean;watch:boolean})=>Promise<State>;demo:()=>Promise<State>;
  annotate:(v:Draft)=>Promise<State>;rename:(key:string,label:string,ref:ProjectionRef)=>Promise<State>;remove:(id:string,ref:ProjectionRef)=>Promise<State>;undo:(id:string,ref:ProjectionRef)=>Promise<State>;amend:(id:string,v:Draft)=>Promise<State>;
- selectDecoder:()=>Promise<State>;clearDecoder:()=>Promise<State>;stopWatch:()=>Promise<State>;deleteWorld:()=>Promise<State>;refresh:()=>Promise<State>;onChanged:(fn:()=>void)=>()=>void};
+ selectDecoder:()=>Promise<State>;clearDecoder:()=>Promise<State>;pickWatchkeeper:()=>Promise<State>;forgetWatchkeeper:()=>Promise<State>;stopWatch:()=>Promise<State>;deleteWorld:()=>Promise<State>;refresh:()=>Promise<State>;onChanged:(fn:()=>void)=>()=>void};
 declare global {interface Window{tlc:Api;}}
 const labels={
  it:{
@@ -42,6 +44,12 @@ const labels={
   tasks:'Dati obiettivi',compare:'Progresso rispetto alla precedente istantanea',newQuests:'Nuove missioni',newCompleted:'Nuove completate',newPlaces:'Nuove scoperte',noCompare:'Confronto non disponibile: continuità non verificabile.',
   rename:'Nome locale',renameHint:'Imposta un nome che riconosci, facoltativo e privato.',decoder:'Decoder',decoderBundled:'Decoder incluso',decoderConfigured:'Decoder selezionato',decoderMissing:'Nessun decoder selezionato',decoderHelp:'Il candidato include un decoder. Puoi sostituirlo con un eseguibile compatibile di cui ti fidi, solo per prove; non viene scaricato automaticamente.',
   chooseDecoder:'Seleziona decoder',clearDecoder:'Rimuovi selezione',privacy:'Dati locali',privacyHelp:'Il companion usa solo dati locali in un database separato. Non modifica il gioco, non invia telemetria.',delete:'Cancella cronologia locale',
+  wkTitle:'Watchkeeper · osservazioni sperimentali',wkHelp:'Importa manualmente un JSON locale già esportato. Formato osservato beta 12; compatibilità con Update 8 non provata. Nessuna installazione di mod o collegamento in tempo reale.',
+  wkBoundary:'Solo conteggi di record osservati, separati dal salvataggio: non indicano missioni completate, attività locali, catalogo o visita di luoghi. Non vengono collegati alla partita né salvati su disco.',
+  wkPick:'Importa JSON locale',wkForget:'Dimentica osservazione',wkLast:'Importazione locale',wkQuestRecords:'Record missioni osservati',wkTaskRecords:'Record obiettivi osservati',wkUnavailable:'Non disponibile (non zero)',
+  wkPosition:'Posizione non verificata',wkPlayer:'Giocatore',wkShip:'Nave',wkPresent:'Presente, non affidabile',wkAbsent:'Assente',wkNoJoin:'Build e partita non verificate. Nessun aggiornamento della mappa o dei progressi.',
+  wkNone:'Nessuna osservazione in memoria.',wkReading:'Lettura JSON in corso…',wkPrevious:'L’ultima osservazione valida, se presente, resta in memoria.',
+  wkErrors:{wk_invalid_file:'Seleziona un file JSON non vuoto.',wk_too_large:'File oltre il limite di 4 MiB.',wk_unstable:'Il file è cambiato durante la lettura. Riprova quando è stabile.',wk_invalid:'JSON o formato Watchkeeper non valido.',wk_unavailable:'Impossibile leggere il file locale.'} as Record<string,string>,
   spoilerWarning:'Mostrare gli identificativi interni può anticipare nomi e dettagli. Vuoi continuare?',language:'Lingua',version:'Candidato sperimentale · nessuna certificazione di completezza',
   roles:{action:'Azione',activation:'Attivazione',turnIn:'Consegna',observation:'Osservazione'},
   errors:{invalid_save:'File non valido o Account.sav.',unstable:'Il file è ancora in scrittura.',reader_unavailable:'Lettore non disponibile.',reader_timeout:'Tempo massimo di lettura superato.',reader_failed:'Il lettore non ha decodificato il file. Verifica compatibilità e decoder.',reader_invalid:'Risposta del lettore non valida.',invalid_snapshot:'Versione o formato non riconosciuto.',invalid_relation:'Associazione non valida.',duplicate_relation:'Associazione già registrata.',evidence_required:'Aggiungi una prova o una nota per l’azione.',unknown_world:'Cronologia non disponibile.',rollback_or_same_time:'Cronologia divergente o timestamp non crescente: importa come nuova cronologia.',different_world:'Partita diversa: importa come nuova cronologia.',progress_regressed:'Stato missioni precedente: importa come nuova cronologia.',discovery_regressed:'Scoperte regredite: importa come nuova cronologia.',unknown_time:'Istante non verificabile: importa come nuova cronologia.',watch_failed:'Rilettura sospesa dopo tre tentativi falliti. Seleziona nuovamente lo slot.',stale_snapshot:'Il salvataggio o la cronologia sono cambiati. Vista aggiornata: verifica la selezione e riprova.',mutation_busy:'Lettura in corso; riprova quando termina.',unexpected:'Operazione non riuscita.'} as Record<string,string>
@@ -67,6 +75,12 @@ const labels={
   tasks:'Objective data',compare:'Progress since previous snapshot',newQuests:'New quests',newCompleted:'New completions',newPlaces:'New discoveries',noCompare:'Comparison unavailable: continuity cannot be proven.',
   rename:'Local name',renameHint:'Set an optional, private name you recognize.',decoder:'Decoder',decoderBundled:'Bundled decoder',decoderConfigured:'Decoder selected',decoderMissing:'No decoder selected',decoderHelp:'The candidate bundles a decoder. You can override it with a compatible executable you trust for testing only; nothing is downloaded automatically.',
   chooseDecoder:'Choose decoder',clearDecoder:'Clear selection',privacy:'Local data',privacyHelp:'The companion uses only a separate local database. No game writes and no telemetry.',delete:'Delete local timeline',
+  wkTitle:'Watchkeeper · experimental observations',wkHelp:'Manually import an existing local JSON export. Observed beta 12 format; Update 8 compatibility unproven. No mod installation or live connection.',
+  wkBoundary:'Only counts of observed records, separate from the save: they do not represent completed quests, local activities, catalog coverage or visits. No world association and no disk persistence.',
+  wkPick:'Import local JSON',wkForget:'Forget observation',wkLast:'Local import',wkQuestRecords:'Observed quest records',wkTaskRecords:'Observed objective records',wkUnavailable:'Unavailable (not zero)',
+  wkPosition:'Unverified position',wkPlayer:'Player',wkShip:'Ship',wkPresent:'Present, unreliable',wkAbsent:'Absent',wkNoJoin:'Build and world not verified. No update to map or progress.',
+  wkNone:'No observation in memory.',wkReading:'Reading JSON…',wkPrevious:'The last valid observation, if any, remains in memory.',
+  wkErrors:{wk_invalid_file:'Select a nonempty JSON file.',wk_too_large:'File exceeds the 4 MiB limit.',wk_unstable:'The file changed while reading. Retry when stable.',wk_invalid:'Invalid JSON or Watchkeeper format.',wk_unavailable:'Unable to read the local file.'} as Record<string,string>,
   spoilerWarning:'Internal identifiers may reveal names and details. Continue?',language:'Language',version:'Experimental candidate · no completeness certification',
   roles:{action:'Action',activation:'Activation',turnIn:'Turn-in',observation:'Observation'},
   errors:{invalid_save:'Invalid save or Account.sav.',unstable:'File is still being written.',reader_unavailable:'Reader unavailable.',reader_timeout:'Read timed out.',reader_failed:'Reader could not decode the file. Check compatibility and decoder.',reader_invalid:'Invalid reader response.',invalid_snapshot:'Unrecognized version or format.',invalid_relation:'Invalid relation.',duplicate_relation:'Relation already exists.',evidence_required:'Add evidence or a note for the action.',unknown_world:'Timeline unavailable.',rollback_or_same_time:'Diverging timeline or non-increasing timestamp: import as new timeline.',different_world:'Different world: import as new timeline.',progress_regressed:'Older quest state: import as new timeline.',discovery_regressed:'Discoveries regressed: import as new timeline.',unknown_time:'Unverifiable timestamp: import as new timeline.',watch_failed:'Auto-refresh stopped after three failed attempts. Select the slot again.',stale_snapshot:'The save or timeline changed. View refreshed: verify your selection and retry.',mutation_busy:'Reading in progress; retry when finished.',unexpected:'Operation failed.'} as Record<string,string>
@@ -111,7 +125,7 @@ function App(){
  return <>
   <header className="top"><div className="brand"><div className="mark">T<span>L</span>C</div><div><h1>{t.title}</h1><p>{t.sub}</p></div></div>
    <div className="badges"><span className="tag good">● {t.offline}</span><button className="tag" onClick={()=>{if(s.settings.spoilers&&!confirm(t.spoilerWarning))return;void update(api.setSettings({...s.settings,spoilers:!s.settings.spoilers}));}}>{s.settings.spoilers?'◉ '+t.safe:'○ '+t.raw}</button>
-   <button className="ghost" onClick={()=>setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>⚙ {t.settings}</button></div>
+   <button className="ghost" data-testid="settings" onClick={()=>setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>⚙ {t.settings}</button></div>
   </header>
   <div className="toolbar">
    <button className="primary" disabled={blocked} onClick={()=>void update(api.pickSave())}>＋ {t.open}</button>
@@ -135,6 +149,18 @@ function App(){
    <label>{t.language} <select value={s.settings.language} onChange={e=>void update(api.setSettings({...s.settings,language:e.target.value as Lang}))}><option value="it">Italiano</option><option value="en">English</option></select></label>
    <div><h3>{t.decoder}</h3><p>{t.decoderHelp}</p><span className="tag">{s.decoder?t.decoderConfigured:s.decoderBundled?t.decoderBundled:t.decoderMissing}</span> <button className="secondary" disabled={blocked} onClick={()=>void update(api.selectDecoder())}>{t.chooseDecoder}</button> <button className="ghost" disabled={!s.decoder||blocked} onClick={()=>void update(api.clearDecoder())}>{t.clearDecoder}</button></div>
    <div><h3>{t.privacy}</h3><p>{t.privacyHelp}</p><button className="danger" disabled={!s.world||s.demo||blocked} onClick={()=>void update(api.deleteWorld())}>{t.delete}</button></div>
+   <div className="watchkeeper-panel" aria-label={t.wkTitle}>
+    <h3>{t.wkTitle}</h3><p>{t.wkHelp}</p><p>{t.wkBoundary}</p>
+    <div className="entry-actions"><button className="secondary" data-testid="watchkeeper-pick" disabled={s.watchkeeper.busy||blocked} onClick={()=>void update(api.pickWatchkeeper())}>{t.wkPick}</button>
+    <button className="ghost" data-testid="watchkeeper-forget" disabled={s.watchkeeper.busy||blocked||(!s.watchkeeper.summary&&!s.watchkeeper.error)} onClick={()=>void update(api.forgetWatchkeeper())}>{t.wkForget}</button></div>
+    {s.watchkeeper.busy&&<p role="status">{t.wkReading}</p>}
+    {s.watchkeeper.error&&<p className="wk-error" role="alert">{t.wkErrors[s.watchkeeper.error]??t.wkErrors.wk_unavailable} {t.wkPrevious}</p>}
+    {s.watchkeeper.summary?<div className="wk-summary" data-testid="watchkeeper-summary">
+      <small>{t.wkLast}: {date(s.watchkeeper.summary.importedAt)} · {t.wkPosition}</small>
+      <dl><div><dt>{t.wkQuestRecords}</dt><dd>{s.watchkeeper.summary.questRecords??t.wkUnavailable}</dd></div><div><dt>{t.wkTaskRecords}</dt><dd>{s.watchkeeper.summary.taskRecords??t.wkUnavailable}</dd></div>
+      <div><dt>{t.wkPlayer}</dt><dd>{s.watchkeeper.summary.playerPositionPresent?t.wkPresent:t.wkAbsent}</dd></div><div><dt>{t.wkShip}</dt><dd>{s.watchkeeper.summary.shipPositionPresent?t.wkPresent:t.wkAbsent}</dd></div></dl>
+      <p>{t.wkNoJoin}</p></div>:<p className="muted">{t.wkNone}</p>}
+   </div>
   </section>}
   {!v.snapshot?<main className="empty panel"><div className="empty-icon">◎</div><h2>{t.noSave}</h2><p>{t.noSaveDetail}</p><button className="primary" disabled={blocked} onClick={()=>void update(api.pickSave())}>{t.open}</button></main>:
   <main>

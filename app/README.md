@@ -10,7 +10,7 @@ Use Node.js 24 and Python 3.12. Build the parser and the decoder according to th
 npm --prefix app ci
 npm --prefix app test
 npm --prefix app run typecheck
-npm --prefix app run build
+npm --prefix app run build  # compiles trusted integration modules and renderer
 npm --prefix app run start
 ```
 
@@ -24,7 +24,7 @@ python parser/tests/make_fixture.py --out synthetic.sav
 npm --prefix app run start -- --smoke-save /absolute/path/synthetic.sav
 ```
 
-The second smoke uses the actual parser and UI on a synthetic fixture. On Windows the same `--smoke-save` argument is accepted by the unpacked candidate executable. Test results are separate from native game, real save, and completeness validation.
+The second smoke uses the actual parser and UI on a synthetic fixture. On Windows the same `--smoke-save` argument is accepted by the unpacked candidate executable. An optional `--smoke-watchkeeper /absolute/path/synthetic.json` argument additionally tests the packaged validator, separate UI summary and forgetting; the dialog itself still requires operator interaction. Use only a synthetic fixture for smoke. For CI, set `TLC_SMOKE_RESULT_PATH` to an absolute, new .json path with `--smoke` or `--smoke-save`; the app writes a generic PASS/FAIL and phase marker once (exclusive creation, no overwrite), which can be checked in addition to the portable process exit. Normal launch never creates this marker. Test results are separate from native game, real save, and completeness validation.
 
 ## How to use
 
@@ -32,7 +32,7 @@ Select a .sav manually or discover profile/slot candidates in the local Voyage s
 
 Spoiler protection defaults on, displaying neutral labels rather than unverified internal identifiers. Assign a private recognizable local alias if desired. A quest may be activated, performed, turned in, or observed at different places. Associate either a whole quest or one recorded objective, with raw numeric observation and unverified objective status. A user-confirmed association is a personal annotation with evidence, not proof of global catalog coverage; changes/removal can be undone. Stable internal objective identities survive reorder; stale forms are rejected if the world or snapshot changes. A whole quest and its local task relations are not double-counted. The screen will never declare completion solely because all known activities are completed. Coordinates appear only if the parser supplies verified discovered coordinates. Missing coordinates do not remove a location from the list.
 
-All files remain on the device. Raw saves are never copied into the SQLite database. Delete a timeline via Settings to remove companion data only, not game files. No telemetry, service account, external requests or game writes.
+All files remain on the device. Raw saves are never copied into the SQLite database. Delete a timeline via Settings to remove companion data only, not game files. No telemetry, service account, external requests or game writes. Settings includes an experimental manual import of existing local Watchkeeper beta 12-shaped JSON snapshots. No mod or executable is installed or bundled; Update 8 source compatibility has not been tested. The reader accepts a stable nonempty JSON up to 4 MiB, validates it with the existing bounded validator and exposes only aggregate observed-record counts and unverified position presence. Absent observations remain unavailable, not zero. Nothing is joined to a save, DB, catalog, map or progress. The summary exists only in memory and can be forgotten. Raw identifiers, values, statuses, paths and source coordinates never reach the renderer.
 
 ## Known limitations
 

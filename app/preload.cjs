@@ -5,7 +5,7 @@ contextBridge.exposeInMainWorld('tlc',Object.freeze({
   pickSave:()=>invoke('pick'), discover:()=>invoke('discover'), chooseSave:id=>invoke('choose',id),
   importSave:(v)=>invoke('import',v), demo:()=>invoke('demo'), annotate:v=>invoke('annotate',v), rename:(key,label,ref)=>invoke('rename',key,label,ref),
   remove:(id,ref)=>invoke('remove',id,ref), undo:(id,ref)=>invoke('undo',id,ref), amend:(id,v)=>invoke('amend',id,v),
-  selectDecoder:()=>invoke('decoder'), clearDecoder:()=>invoke('decoder-clear'), stopWatch:()=>invoke('watch-stop'),
+  selectDecoder:()=>invoke('decoder'), clearDecoder:()=>invoke('decoder-clear'), pickWatchkeeper:()=>invoke('watchkeeper-pick'), forgetWatchkeeper:()=>invoke('watchkeeper-forget'), stopWatch:()=>invoke('watch-stop'),
   deleteWorld:()=>invoke('delete-world'), refresh:()=>invoke('refresh'),
   onChanged:(fn)=>{const listener=()=>fn();ipcRenderer.on('tlc:changed',listener);return()=>ipcRenderer.removeListener('tlc:changed',listener);}
 }));

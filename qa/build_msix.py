@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+from urllib.parse import unquote
 import zlib
 
 BASE = "http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -95,9 +96,10 @@ def find_makeappx() -> pathlib.Path:
 
 def check_archive(output: pathlib.Path) -> None:
     with zipfile.ZipFile(output) as z:
-        names = {n.lower().replace("\\","/") for n in z.namelist()}
-        if not {"appxmanifest.xml","appxblockmap.xml","tlc companion.exe","resources/tlc-save-reader.exe","resources/tlc-kraken-decoder.exe"}.issubset(names):
-            raise ValueError("MSIX missing a required entry")
+        names = {unquote(n.replace("\\","/"), errors="strict").lstrip("/").lower() for n in z.namelist()}
+        required = {"appxmanifest.xml","appxblockmap.xml","tlc companion.exe","resources/tlc-save-reader.exe","resources/tlc-kraken-decoder.exe"}
+        if missing := required - names:
+            raise ValueError("MSIX missing required entries: " + ", ".join(sorted(missing)))
         if "appxsignature.p7x" in names:
             raise ValueError("unexpected signature")
 

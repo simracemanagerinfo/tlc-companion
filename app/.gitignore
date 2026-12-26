@@ -5,3 +5,4 @@ resources/*.exe
 *.sqlite
 *.sqlite-*
 *.log
+dist-main/

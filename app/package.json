@@ -1,18 +1,20 @@
 {
   "name": "tlc-companion",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "description": "Independent, offline progress companion for The Last Caretaker",
   "private": true,
   "type": "module",
   "main": "main.mjs",
   "scripts": {
-    "build": "vite build",
+    "build": "npm run build:integration && vite build",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
     "start": "electron .",
     "dev": "npm run build && npm run start",
     "smoke": "electron . --smoke",
-    "package": "electron-builder --win portable --x64"
+    "package": "electron-builder --win portable --x64",
+    "build:integration": "tsc --project tsconfig.integration.json",
+    "pretest": "npm run build:integration"
   },
   "engines": {
     "node": ">=24"
@@ -44,7 +46,10 @@
       "store.mjs",
       "demo.mjs",
       "reader.mjs",
-      "package.json"
+      "package.json",
+      "dist-main/integration/**",
+      "watchkeeperReader.mjs",
+      "smokeMarker.mjs"
     ],
     "extraResources": [
       {
