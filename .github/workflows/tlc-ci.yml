@@ -97,10 +97,13 @@ jobs:
           if (-not (Test-Path $pythonLicense)) { throw "Python runtime license missing" }
           Copy-Item $pythonLicense app/resources/python-license.txt
       - name: Electron application smoke
+        timeout-minutes: 3
         run: npm --prefix app run smoke
       - name: Build unpublished candidate
+        timeout-minutes: 12
         run: npm --prefix app run package -- --publish never
       - name: Launch unpacked application and import GVAS through bundled parser
+        timeout-minutes: 4
         shell: pwsh
         run: |
           $exe = Join-Path (Get-Location) 'app/release/win-unpacked/TLC Companion.exe'
@@ -113,6 +116,18 @@ jobs:
           $process = Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Packaged UI smoke failed: $($process.ExitCode)" }
           if ((Get-FileHash $env:TLC_SMOKE_SAVE -Algorithm SHA256).Hash -ne $before) { throw "Packaged UI modified synthetic input" }
+      - name: Build unsigned MSIX development candidate (optional)
+        timeout-minutes: 6
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          "MSIX build attempted, not yet verified" | Set-Content -Encoding utf8 app/release/MSIX-STATUS.txt
+          python qa/build_msix.py --source app/release/win-unpacked --output app/release/TLC-Companion-Dev-unsigned.msix
+          if ($LASTEXITCODE -ne 0) {
+            "MSIX NOT VERIFIED: build or archive validation failed" | Set-Content -Encoding utf8 app/release/MSIX-STATUS.txt
+            throw "Optional MSIX build failed; portable candidate remains separate"
+          }
+          "MSIX built and archive validated. Unsigned development identity; installation and Store not tested." | Set-Content -Encoding utf8 app/release/MSIX-STATUS.txt
       - name: Verify package and stage candidates
         shell: pwsh
         run: |
@@ -121,6 +136,9 @@ jobs:
           New-Item -ItemType Directory -Force candidate | Out-Null
           $packages = @(Get-ChildItem app/release -File | Where-Object { $_.Extension -in @('.exe','.msix','.appx') })
           if ($packages.Count -eq 0) { throw "No Windows package produced" }
+          $msixStatus = Get-Content app/release/MSIX-STATUS.txt -Raw -ErrorAction SilentlyContinue
+          if ($msixStatus -notlike 'MSIX built and archive validated*') { $packages = @($packages | Where-Object { $_.Extension -eq '.exe' }) }
+          if ($packages.Count -eq 0) { throw "No verified portable package produced" }
           foreach ($package in $packages) {
             if ($package.Extension -in @('.msix','.appx')) {
               python qa/privacy_gate.py --package $package.FullName
@@ -128,6 +146,7 @@ jobs:
             }
             Copy-Item $package.FullName candidate/
           }
+          if (Test-Path app/release/MSIX-STATUS.txt) { Copy-Item app/release/MSIX-STATUS.txt candidate/ }
           Get-ChildItem candidate -File | ForEach-Object {
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)"
@@ -144,3 +163,4 @@ jobs:
           path: candidate/
           if-no-files-found: error
           retention-days: 7
+

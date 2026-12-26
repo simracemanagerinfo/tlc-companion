@@ -82,7 +82,7 @@ export function proximityProposals(previous,current,{radius,maxSeconds}={}) {
 }
 function safeLabel(id, index, language, spoilers, type) {
   if (!spoilers) return id;
-  return (language==='it' ? (type==='poi'?'Località':'Missione') : (type==='poi'?'Location':'Quest'))+' '+String(index+1).padStart(2,'0');
+  return (language==='it' ? ({poi:'Località',quest:'Missione',task:'Obiettivo'})[type] : ({poi:'Location',quest:'Quest',task:'Objective'})[type])+' '+String(index+1).padStart(2,'0');
 }
 function coverageFor(snapshot, relations, locationId, coverage) {
   // A local manual annotation never certifies catalog coverage. Even on verified coverage,
@@ -103,27 +103,36 @@ export function project(snapshot,relations=[],{language='it',spoilers=true,cover
   const questIds=snapshot.quests.map(questKey);
   // Renderer keys are transient numeric indices in spoiler mode (prevents search/DOM ID leaks).
   const keyFor=(k,keys)=>String(keys.indexOf(k));
-  const qView=(q,i)=>({key:String(i),label:safeLabel(q.id,i,language,spoilers,'quest'),status:q.status,taskCount:q.tasks.length});
+  const taskView=(task,i)=>({key:String(i),label:safeLabel(task.key,i,language,spoilers,'task'),rawValue:task.value,status:'unknown'});
+  const qView=(q,i)=>({key:String(i),label:safeLabel(q.id,i,language,spoilers,'quest'),status:q.status,taskCount:q.tasks.length,tasks:q.tasks.map(taskView)});
   const quests=snapshot.quests.map(qView);
   const poiView=poiIds.map((id,i)=>{
-    const entries=[];
+    const entries=[], actions=[];
     for (const r of relations) {
       if (r.poiId!==id || !roles.includes(r.role)) continue;
       const qi=questIds.indexOf(r.questKey);
       if (qi<0) continue; // never leak missions not yet registered in current save
-      const q=quests[qi];
-      // TaskProgress semantics aren't verified: expose observation, not completion.
-      const status=r.taskKey != null ? 'unknown' : q.status;
-      entries.push({relationId:r.id,questKey:q.key,label:q.label,role:r.role,status,source:r.source,
-        // hide personal internal evidence text in default spoiler mode; no raw identifiers
-        evidence:spoilers ? null : r.evidence??null,taskKey:r.taskKey==null?null:'task',buildMatch:r.build===snapshot.gameBuild});
+      const q=quests[qi], taskSpecific=r.taskKey!=null;
+      const ti=taskSpecific?snapshot.quests[qi].tasks.findIndex(t=>t.key===r.taskKey):-1;
+      const task=ti>=0?q.tasks[ti]:null;
+      // TaskProgress semantics aren't verified, even if parent quest is completed.
+      // Keep unavailable task relationships, but do not expose their unobserved raw ID or value.
+      const status=taskSpecific?'unknown':q.status;
+      const entry={relationId:r.id,questKey:q.key,label:q.label,role:r.role,status,source:r.source,
+        evidence:spoilers ? null : r.evidence??null,taskSpecific,taskKey:task?.key??null,taskLabel:task?.label??null,
+        rawValue:task?.rawValue??null,taskAvailable:taskSpecific?task!==null:true,buildMatch:r.build===snapshot.gameBuild};
+      entries.push(entry);
+      if(entry.role==='action' && entry.buildMatch)actions.push({entry,questId:r.questKey,rawTaskKey:r.taskKey??null});
     }
-    const actions=entries.filter(e=>e.role==='action' && e.buildMatch);
-    // Deduplicate each whole quest / objective selection for stable local totals.
+    // Count each raw task identity separately, even across a reorder or a missing observation.
+    // Whole quest is a summary when the same local quest has individual task actions, not an
+    // extra activity. It may still be displayed and edited separately.
+    const taskQuests=new Set(actions.filter(a=>a.rawTaskKey!==null).map(a=>a.questId));
     const unique=new Map();
     for(const a of actions) {
-      const k=a.questKey+':'+(a.taskKey??'quest');
-      if(!unique.has(k)) unique.set(k,a);
+      if(a.rawTaskKey===null&&taskQuests.has(a.questId))continue;
+      const k=JSON.stringify([a.questId,a.rawTaskKey]);
+      if(!unique.has(k)) unique.set(k,a.entry);
     }
     const list=[...unique.values()];
     const done=list.filter(e=>e.status==='completed').length;
@@ -136,7 +145,7 @@ export function project(snapshot,relations=[],{language='it',spoilers=true,cover
       entries,known:done+open+unknown,done,open,unknown,coverage:certified?'verified':'partial',
       percentage:certified?Math.round(done/list.length*100):null};
   });
-  const assigned=new Set(relations.filter(r=>r.role==='action' && r.build===snapshot.gameBuild && poiIds.includes(r.poiId)).map(r=>r.questKey));
+  const assigned=new Set(relations.filter(r=>r.role==='action' && r.taskKey==null && r.build===snapshot.gameBuild && poiIds.includes(r.poiId)).map(r=>r.questKey));
   const globalQuests=quests.filter((_,i)=>!assigned.has(questIds[i]));
   const totals={locations:poiIds.length,quests:quests.length,complete:quests.filter(q=>q.status==='completed').length,
     open:quests.filter(q=>q.status==='inProgress').length,unknown:quests.filter(q=>q.status==='unknown').length,
@@ -145,11 +154,16 @@ export function project(snapshot,relations=[],{language='it',spoilers=true,cover
     locations:poiView,quests,globalQuests,totals,comparison:comparison?.safe ? {activated:comparison.activated.length,completed:comparison.completed.length,newLocations:comparison.newLocations.length}:comparison?{reason:comparison.reason}:null};
 }
 export function resolveRelation(snapshot,input) {
-  if (!snapshot || !roles.includes(input.role) || !/^\d+$/.test(input.poiKey) || !/^\d+$/.test(input.questKey)) throw new Error('invalid_relation');
+  if (!snapshot || !object(input) || !roles.includes(input.role) || typeof input.poiKey!=='string' || typeof input.questKey!=='string' || !/^\d+$/.test(input.poiKey) || !/^\d+$/.test(input.questKey)) throw new Error('invalid_relation');
   const poiId=snapshot.discoveries.locations[Number(input.poiKey)], q=snapshot.quests[Number(input.questKey)];
   if (!poiId || !q) throw new Error('invalid_relation');
+  let taskKey=null;
+  if(input.taskKey!=null){
+    if(typeof input.taskKey!=='string'||!/^\d+$/.test(input.taskKey)||!q.tasks[Number(input.taskKey)])throw new Error('invalid_relation');
+    taskKey=q.tasks[Number(input.taskKey)].key;
+  }
   const evidence=String(input.evidence??'').trim();
   if (input.role==='action' && !evidence) throw new Error('evidence_required');
   if (evidence.length>1000) throw new Error('invalid_relation');
-  return {poiId,questKey:questKey(q),role:input.role,source:'manual',build:snapshot.gameBuild,evidence,taskKey:null};
+  return {poiId,questKey:questKey(q),role:input.role,source:'manual',build:snapshot.gameBuild,evidence,taskKey};
 }

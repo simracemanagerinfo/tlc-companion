@@ -13,7 +13,29 @@ const smoke=process.argv.includes('--smoke');
 const smokeIdx=process.argv.indexOf('--smoke-save');
 const smokeFile=smokeIdx>=0?process.argv[smokeIdx+1]:null;
 const smokeMode=smoke||!!smokeFile;
-if(smokeMode) app.setPath('userData',await fs.mkdtemp(path.join(os.tmpdir(),'tlc-smoke-')));
+let smokeStage='entry',smokeTimer=null,smokeEnded=false,smokeFirstIPC=false;
+function smokeLog(stage){
+  if(!smokeMode)return;
+  smokeStage=stage;
+  try{process.stdout.write('TLC_SMOKE '+stage+'\n');}catch{}
+}
+function smokeExit(code,reason){
+  if(smokeEnded)return;
+  smokeEnded=true;clearTimeout(smokeTimer);
+  try{(code?process.stderr:process.stdout).write('TLC_SMOKE '+(code?'FAIL '+reason+' stage='+smokeStage:'PASS '+reason)+'\n');}catch{}
+  // Normal app lifecycle is unchanged; force a nonzero exit if Electron's smoke shutdown hangs.
+  const exitTimer=setTimeout(()=>{try{process.stderr.write('TLC_SMOKE FAIL shutdown_timeout\n');}catch{}process.exit(1);},3000);
+  exitTimer.unref();
+  app.exit(code);
+}
+if(smokeMode){
+  app.disableHardwareAcceleration();
+  process.on('uncaughtException',()=>smokeExit(1,'uncaught_exception'));
+  process.on('unhandledRejection',()=>smokeExit(1,'unhandled_rejection'));
+  smokeTimer=setTimeout(()=>smokeExit(1,'timeout_60s'),60000);
+  smokeLog('entry');
+  app.setPath('userData',await fs.mkdtemp(path.join(os.tmpdir(),'tlc-smoke-')));
+}
 let db, demoDb, win, world=null, demo=false, selection=null, watch=null, stamp=null, timer=null, busy=false, latestError=null, decoder=null;
 let settings={language:'it',spoilers:true};
 let slots=new Map(),failedStamp=null,failedAttempts=0;
@@ -28,7 +50,7 @@ function state() {
     view:store.view(world,settings)};
 }
 const changed=()=>{if(win&&!win.isDestroyed())win.webContents.send('tlc:changed');};
-const safeCode=e=>['invalid_save','unstable','reader_unavailable','reader_timeout','reader_failed','reader_invalid','invalid_snapshot','invalid_relation','duplicate_relation','evidence_required','unknown_world','watch_failed'].includes(e?.message)?e.message:'unexpected';
+const safeCode=e=>['invalid_save','unstable','reader_unavailable','reader_timeout','reader_failed','reader_invalid','invalid_snapshot','invalid_relation','duplicate_relation','evidence_required','unknown_world','watch_failed','stale_snapshot','mutation_busy'].includes(e?.message)?e.message:'unexpected';
 function stopWatch(){clearInterval(timer);timer=null;watch=null;stamp=null;failedStamp=null;failedAttempts=0;}
 function select(file){stopWatch();selection=file;latestError=null;return state();}
 function startWatch(file,id,initialStamp) {
@@ -68,12 +90,16 @@ async function importCurrent({newWorld=false,watch:autoWatch=false,automatic=fal
   } catch(e) {latestError=safeCode(e);return state();}
   finally{busy=false;changed();}
 }
+function assertEditable(ref){
+  if(busy)throw new Error('mutation_busy');
+  currentStore().assertProjection(world,ref);
+}
 function register() {
   const handle=(name,fn)=>ipcMain.handle('tlc:'+name,async (event,...args)=>{
     if(event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame)throw new Error('forbidden');
     try{return await fn(...args);}catch(e){latestError=safeCode(e);changed();return state();}
   });
-  handle('state',state);
+  handle('state',()=>{if(smokeMode&&!smokeFirstIPC){smokeFirstIPC=true;smokeLog('ipc_state');}return state();});
   handle('settings',v=>{settings={language:v?.language==='en'?'en':'it',spoilers:v?.spoilers!==false};db.set('settings',settings);return state();});
   handle('world',id=>{if(!busy&&db.worlds().some(w=>w.id===id)){demo=false;world=id;stopWatch();selection=null;latestError=null;db.set('activeWorld',world);}return state();});
   handle('pick',async()=>{if(busy)return state();const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'TLC Save',extensions:['sav']}]});if(!r.canceled){if(demo){demo=false;world=db.get('activeWorld',null);}return select(r.filePaths[0]);}return state();});
@@ -92,11 +118,11 @@ function register() {
     if(!existing){demoDb.annotate(world,{poiKey:'0',questKey:'0',role:'action',evidence:'Synthetic observation'});demoDb.annotate(world,{poiKey:'0',questKey:'1',role:'action',evidence:'Synthetic observation'});demoDb.annotate(world,{poiKey:'1',questKey:'2',role:'activation',evidence:'Synthetic observation'});}
     return state();
   });
-  handle('rename',(key,label)=>{if(!busy){currentStore().rename(world,key,label);latestError=null;}return state();});
-  handle('annotate',v=>{if(!busy){currentStore().annotate(world,v);latestError=null;}return state();});
-  handle('remove',id=>{if(!busy){currentStore().remove(world,String(id));latestError=null;}return state();});
-  handle('undo',id=>{if(!busy){if(!currentStore().undoRemove(world,String(id)))throw new Error('invalid_relation');latestError=null;}return state();});
-  handle('amend',(id,v)=>{if(!busy){currentStore().amend(world,String(id),v);latestError=null;}return state();});
+  handle('rename',(key,label,ref)=>{assertEditable(ref);currentStore().rename(world,key,label);latestError=null;return state();});
+  handle('annotate',v=>{assertEditable(v);currentStore().annotate(world,v);latestError=null;return state();});
+  handle('remove',(id,ref)=>{assertEditable(ref);if(!currentStore().remove(world,String(id)))throw new Error('invalid_relation');latestError=null;return state();});
+  handle('undo',(id,ref)=>{assertEditable(ref);if(!currentStore().undoRemove(world,String(id)))throw new Error('invalid_relation');latestError=null;return state();});
+  handle('amend',(id,v)=>{assertEditable(v);currentStore().amend(world,String(id),v);latestError=null;return state();});
   handle('decoder',async()=>{
     if(busy)return state();const r=await dialog.showOpenDialog(win,{properties:['openFile'],title:'Select trusted decoder',filters:[{name:'Decoder',extensions:['exe']},{name:'All files',extensions:['*']}]});
     if(!r.canceled){decoder=r.filePaths[0];db.set('decoder',decoder);}return state();
@@ -109,35 +135,55 @@ function register() {
   });
 }
 await app.whenReady();
+smokeLog('ready');
 db=new Store(path.join(app.getPath('userData'),'companion.sqlite'));demoDb=new Store(':memory:');
+smokeLog('database');
 settings=db.get('settings',settings);world=db.get('activeWorld',null);decoder=db.get('decoder',null);
 session.defaultSession.setPermissionRequestHandler((_wc,_perm,callback)=>callback(false));
 session.defaultSession.setPermissionCheckHandler(()=>false);
 session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_details,callback)=>callback({cancel:true}));
 win=new BrowserWindow({width:1420,height:900,minWidth:1000,minHeight:680,show:!smokeMode,backgroundColor:'#101720',
-  webPreferences:{preload:path.join(here,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true}});
+  webPreferences:{preload:path.join(here,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:!smokeMode}});
+smokeLog('window');
+if(smokeMode){win.webContents.on('render-process-gone',()=>smokeExit(1,'renderer_gone'));win.webContents.on('did-fail-load',(_e,code,_description,_url,isMainFrame)=>{if(isMainFrame&&code!==-3)smokeExit(1,'load_failed');});}
 win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
 win.webContents.on('will-navigate',e=>e.preventDefault());
 register();
+smokeLog('registered');
 await win.loadFile(path.join(here,'dist','index.html'));
+smokeLog('loaded');
 if(smokeMode){
  try {
    // Actual renderer lifecycle and IPC, no screenshots/data logs. Synthetic demo separate from real save smoke.
    if(smokeFile){select(path.resolve(smokeFile));const r=await importCurrent({newWorld:true});
      if(!r.view.snapshot||r.error||r.view.totals.locations<1||r.view.totals.quests<1)throw new Error('parser_import_failed');
-     changed();
-   }else{await win.webContents.executeJavaScript('document.querySelector("[data-testid=demo]")?.click()');}
+     changed();smokeLog('parser_imported');
+   }else{
+     let ready=false;
+     for(let i=0;i<50;i++){
+       ready=await win.webContents.executeJavaScript('Boolean(document.querySelector("[data-testid=demo]"))');
+       if(ready)break;await new Promise(r=>setTimeout(r,200));
+     }
+     if(!ready)throw new Error('renderer_not_ready');
+     await win.webContents.executeJavaScript('document.querySelector("[data-testid=demo]").click()');
+     smokeLog('demo_clicked');
+   }
    let rendered=false;
    for(let i=0;i<50;i++){
      rendered=await win.webContents.executeJavaScript('Boolean(document.querySelector("[data-testid=poi-row]"))');
      if(rendered)break;await new Promise(r=>setTimeout(r,200));
    }
    if(!rendered) throw new Error('renderer_projection_missing');
-   await win.webContents.executeJavaScript('document.querySelector("[data-testid=poi-row]")?.click()');
-   const hasDetails=await win.webContents.executeJavaScript('Boolean(document.querySelector("[data-testid=poi-detail]"))');
+   smokeLog('rows_rendered');
+   const title=await win.webContents.executeJavaScript(`(()=>{const row=[...document.querySelectorAll('[data-testid=poi-row]')].at(-1);const name=row?.querySelector('.poi-name')?.textContent?.replace('◉ ','').trim();row?.click();return name??'';})()`);
+   if(!title)throw new Error('detail_missing');
+   let hasDetails=false;
+   for(let i=0;i<50;i++){
+     hasDetails=await win.webContents.executeJavaScript(`(()=>{const row=[...document.querySelectorAll('[data-testid=poi-row]')].at(-1);return row?.getAttribute('aria-pressed')==='true'&&document.querySelector('[data-testid=poi-selected-title]')?.textContent===${JSON.stringify(title)};})()`);
+     if(hasDetails)break;await new Promise(r=>setTimeout(r,200));
+   }
    if(!hasDetails)throw new Error('detail_missing');
-   process.stdout.write(smokeFile?'PASS: synthetic file imported via reader and rendered in desktop UI\n':'PASS: synthetic demo rendered in desktop UI\n');
-   app.exit(0);
- }catch(e){process.stderr.write('FAIL: '+(e.message||'smoke_failed')+'\n');app.exit(1);}
+   smokeLog('detail_rendered');smokeExit(0,smokeFile?'synthetic_file_imported_and_rendered':'synthetic_demo_rendered');
+ }catch(e){smokeExit(1,['parser_import_failed','renderer_not_ready','renderer_projection_missing','detail_missing'].includes(e?.message)?e.message:'smoke_failed');}
 }
 app.on('window-all-closed',()=>{stopWatch();db?.close();demoDb?.close();app.quit();});

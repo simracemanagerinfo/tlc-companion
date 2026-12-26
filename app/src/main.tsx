@@ -5,17 +5,19 @@ type Lang='it'|'en';
 type Role='activation'|'action'|'turnIn'|'observation';
 type Status='completed'|'inProgress'|'unknown';
 type Settings={language:Lang;spoilers:boolean};
-type Relation={relationId:string;questKey:string;label:string;role:Role;status:Status;source:'manual'|'verified';evidence:string|null;buildMatch:boolean};
+type Relation={relationId:string;questKey:string;label:string;role:Role;status:Status;source:'manual'|'verified';evidence:string|null;buildMatch:boolean;taskSpecific:boolean;taskKey:string|null;taskLabel:string|null;rawValue:number|null;taskAvailable:boolean};
 type POI={key:string;label:string;coordinate:{x:number;y:number}|null;entries:Relation[];known:number;done:number;open:number;unknown:number;coverage:'verified'|'partial';percentage:number|null};
-type Quest={key:string;label:string;status:Status;taskCount:number};
-type View={snapshot:{gameBuild:string;formatVersion:number;savedAt:string|null;source:string;warnings:number}|null;locations:POI[];quests:Quest[];globalQuests:Quest[];
+type TaskObservation={key:string;label:string;rawValue:number;status:'unknown'};
+type Quest={key:string;label:string;status:Status;taskCount:number;tasks:TaskObservation[]};
+type View={revision:number|null;snapshot:{gameBuild:string;formatVersion:number;savedAt:string|null;source:string;warnings:number}|null;locations:POI[];quests:Quest[];globalQuests:Quest[];
  totals:{locations:number;quests:number;complete:number;open:number;unknown:number;items:number;scans:number};comparison:{activated?:number;completed?:number;newLocations?:number;reason?:string}|null};
 type State={settings:Settings;worlds:{id:string;label:string}[];world:string|null;demo:boolean;selection:boolean;watch:boolean;busy:boolean;decoder:boolean;decoderBundled:boolean;error:string|null;view:View;needsNewWorld?:boolean};
 type Slot={id:string;profile:number;slot:number;mtimeMs:number;size:number};
-type Draft={poiKey:string;questKey:string;role:Role;evidence:string};
+type ProjectionRef={worldId:string|null;revision:number|null};
+type Draft=ProjectionRef&{poiKey:string;questKey:string;taskKey:string|null;role:Role;evidence:string};
 type Api={state:()=>Promise<State>;setSettings:(v:Settings)=>Promise<State>;selectWorld:(id:string)=>Promise<State>;pickSave:()=>Promise<State>;
  discover:()=>Promise<Slot[]>;chooseSave:(id:string)=>Promise<State>;importSave:(v:{newWorld:boolean;watch:boolean})=>Promise<State>;demo:()=>Promise<State>;
- annotate:(v:Draft)=>Promise<State>;rename:(key:string,label:string)=>Promise<State>;remove:(id:string)=>Promise<State>;undo:(id:string)=>Promise<State>;amend:(id:string,v:Draft)=>Promise<State>;
+ annotate:(v:Draft)=>Promise<State>;rename:(key:string,label:string,ref:ProjectionRef)=>Promise<State>;remove:(id:string,ref:ProjectionRef)=>Promise<State>;undo:(id:string,ref:ProjectionRef)=>Promise<State>;amend:(id:string,v:Draft)=>Promise<State>;
  selectDecoder:()=>Promise<State>;clearDecoder:()=>Promise<State>;stopWatch:()=>Promise<State>;deleteWorld:()=>Promise<State>;refresh:()=>Promise<State>;onChanged:(fn:()=>void)=>()=>void};
 declare global {interface Window{tlc:Api;}}
 const labels={
@@ -34,15 +36,15 @@ const labels={
   coverage:'Copertura non completa: non possiamo dire che il luogo sia concluso.',noRelations:'Non conosciamo ancora quali attività appartengano a questo luogo.',
   actions:'Azioni in questo luogo',activations:'Missioni attivate qui',turnIns:'Consegne qui',observations:'Osservazioni',manual:'Annotazione personale',verifiedSource:'Relazione verificata',
   oldBuild:'Build diversa: da rivalutare',addRelation:'Associa una missione',chooseQuest:'Missione registrata',chooseRole:'Tipo di relazione',evidence:'Prova / nota personale',
-  evidenceHelp:'Per un’azione, conferma che l’intera missione si svolga qui. L’attivazione vicino al luogo non prova che l’azione sia qui.',
+  taskScope:'Ambito della relazione',wholeQuest:'Intera missione',rawValue:'Valore grezzo',taskMissing:'Obiettivo non presente nell’ultima istantanea',unverifiedTask:'Il valore grezzo non indica il completamento.',evidenceHelp:'Per un’azione, conferma che l’intera missione o l’obiettivo selezionato si svolga qui. L’attivazione non prova dove si svolga l’azione. Gli stati degli obiettivi restano non verificati, anche con una missione completata.',
   confirm:'Conferma associazione',amend:'Correggi',remove:'Rimuovi',undo:'Annulla ultima modifica',cancel:'Annulla',save:'Salva modifica',
-  global:'Missioni non associate a un’azione locale',globalHint:'Non sappiamo ancora se siano globali o relative ad altre località. Nessuna attività sconosciuta viene inventata.',
+  global:'Missioni non associate interamente a un’azione locale',globalHint:'Una relazione su un singolo obiettivo non esaurisce la missione. Non sappiamo se gli altri obiettivi siano globali o locali. Nessuna attività sconosciuta è inventata.',
   tasks:'Dati obiettivi',compare:'Progresso rispetto alla precedente istantanea',newQuests:'Nuove missioni',newCompleted:'Nuove completate',newPlaces:'Nuove scoperte',noCompare:'Confronto non disponibile: continuità non verificabile.',
   rename:'Nome locale',renameHint:'Imposta un nome che riconosci, facoltativo e privato.',decoder:'Decoder',decoderBundled:'Decoder incluso',decoderConfigured:'Decoder selezionato',decoderMissing:'Nessun decoder selezionato',decoderHelp:'Il candidato include un decoder. Puoi sostituirlo con un eseguibile compatibile di cui ti fidi, solo per prove; non viene scaricato automaticamente.',
   chooseDecoder:'Seleziona decoder',clearDecoder:'Rimuovi selezione',privacy:'Dati locali',privacyHelp:'Il companion usa solo dati locali in un database separato. Non modifica il gioco, non invia telemetria.',delete:'Cancella cronologia locale',
   spoilerWarning:'Mostrare gli identificativi interni può anticipare nomi e dettagli. Vuoi continuare?',language:'Lingua',version:'Candidato sperimentale · nessuna certificazione di completezza',
   roles:{action:'Azione',activation:'Attivazione',turnIn:'Consegna',observation:'Osservazione'},
-  errors:{invalid_save:'File non valido o Account.sav.',unstable:'Il file è ancora in scrittura.',reader_unavailable:'Lettore non disponibile.',reader_timeout:'Tempo massimo di lettura superato.',reader_failed:'Il lettore non ha decodificato il file. Verifica compatibilità e decoder.',reader_invalid:'Risposta del lettore non valida.',invalid_snapshot:'Versione o formato non riconosciuto.',invalid_relation:'Associazione non valida.',duplicate_relation:'Associazione già registrata.',evidence_required:'Aggiungi una prova o una nota per l’azione.',unknown_world:'Cronologia non disponibile.',rollback_or_same_time:'Cronologia divergente o timestamp non crescente: importa come nuova cronologia.',different_world:'Partita diversa: importa come nuova cronologia.',progress_regressed:'Stato missioni precedente: importa come nuova cronologia.',discovery_regressed:'Scoperte regredite: importa come nuova cronologia.',unknown_time:'Istante non verificabile: importa come nuova cronologia.',watch_failed:'Rilettura sospesa dopo tre tentativi falliti. Seleziona nuovamente lo slot.',unexpected:'Operazione non riuscita.'} as Record<string,string>
+  errors:{invalid_save:'File non valido o Account.sav.',unstable:'Il file è ancora in scrittura.',reader_unavailable:'Lettore non disponibile.',reader_timeout:'Tempo massimo di lettura superato.',reader_failed:'Il lettore non ha decodificato il file. Verifica compatibilità e decoder.',reader_invalid:'Risposta del lettore non valida.',invalid_snapshot:'Versione o formato non riconosciuto.',invalid_relation:'Associazione non valida.',duplicate_relation:'Associazione già registrata.',evidence_required:'Aggiungi una prova o una nota per l’azione.',unknown_world:'Cronologia non disponibile.',rollback_or_same_time:'Cronologia divergente o timestamp non crescente: importa come nuova cronologia.',different_world:'Partita diversa: importa come nuova cronologia.',progress_regressed:'Stato missioni precedente: importa come nuova cronologia.',discovery_regressed:'Scoperte regredite: importa come nuova cronologia.',unknown_time:'Istante non verificabile: importa come nuova cronologia.',watch_failed:'Rilettura sospesa dopo tre tentativi falliti. Seleziona nuovamente lo slot.',stale_snapshot:'Il salvataggio o la cronologia sono cambiati. Vista aggiornata: verifica la selezione e riprova.',mutation_busy:'Lettura in corso; riprova quando termina.',unexpected:'Operazione non riuscita.'} as Record<string,string>
  },
  en:{
   title:'TLC Companion',sub:'Explore with confidence · spoiler-free',offline:'Offline',safe:'Spoiler-safe',raw:'IDs visible',settings:'Settings',
@@ -59,39 +61,43 @@ const labels={
   coverage:'Incomplete coverage: we cannot say this location is finished.',noRelations:'We do not yet know which activities belong to this location.',
   actions:'Actions at this location',activations:'Quests activated here',turnIns:'Turn-ins here',observations:'Observations',manual:'Personal annotation',verifiedSource:'Verified relation',
   oldBuild:'Different build: needs review',addRelation:'Associate a quest',chooseQuest:'Registered quest',chooseRole:'Relation type',evidence:'Evidence / personal note',
-  evidenceHelp:'For an action, confirm that the entire quest takes place here. Activation near a place does not prove that the action occurs here.',
+  taskScope:'Relation scope',wholeQuest:'Whole quest',rawValue:'Raw value',taskMissing:'Objective absent from the latest snapshot',unverifiedTask:'Raw value does not indicate completion.',evidenceHelp:'For an action, confirm that the whole quest or selected objective takes place here. Activation does not prove where the action occurs. Objective status remains unverified even if the quest was completed.',
   confirm:'Confirm association',amend:'Correct',remove:'Remove',undo:'Undo last change',cancel:'Cancel',save:'Save changes',
-  global:'Quests without a local action',globalHint:'They might be global or related to other locations. No unknown activity is invented.',
+  global:'Quests not fully associated with a local action',globalHint:'One objective relation is not the whole quest. Other objectives might be global or local. No unknown activity is invented.',
   tasks:'Objective data',compare:'Progress since previous snapshot',newQuests:'New quests',newCompleted:'New completions',newPlaces:'New discoveries',noCompare:'Comparison unavailable: continuity cannot be proven.',
   rename:'Local name',renameHint:'Set an optional, private name you recognize.',decoder:'Decoder',decoderBundled:'Bundled decoder',decoderConfigured:'Decoder selected',decoderMissing:'No decoder selected',decoderHelp:'The candidate bundles a decoder. You can override it with a compatible executable you trust for testing only; nothing is downloaded automatically.',
   chooseDecoder:'Choose decoder',clearDecoder:'Clear selection',privacy:'Local data',privacyHelp:'The companion uses only a separate local database. No game writes and no telemetry.',delete:'Delete local timeline',
   spoilerWarning:'Internal identifiers may reveal names and details. Continue?',language:'Language',version:'Experimental candidate · no completeness certification',
   roles:{action:'Action',activation:'Activation',turnIn:'Turn-in',observation:'Observation'},
-  errors:{invalid_save:'Invalid save or Account.sav.',unstable:'File is still being written.',reader_unavailable:'Reader unavailable.',reader_timeout:'Read timed out.',reader_failed:'Reader could not decode the file. Check compatibility and decoder.',reader_invalid:'Invalid reader response.',invalid_snapshot:'Unrecognized version or format.',invalid_relation:'Invalid relation.',duplicate_relation:'Relation already exists.',evidence_required:'Add evidence or a note for the action.',unknown_world:'Timeline unavailable.',rollback_or_same_time:'Diverging timeline or non-increasing timestamp: import as new timeline.',different_world:'Different world: import as new timeline.',progress_regressed:'Older quest state: import as new timeline.',discovery_regressed:'Discoveries regressed: import as new timeline.',unknown_time:'Unverifiable timestamp: import as new timeline.',watch_failed:'Auto-refresh stopped after three failed attempts. Select the slot again.',unexpected:'Operation failed.'} as Record<string,string>
+  errors:{invalid_save:'Invalid save or Account.sav.',unstable:'File is still being written.',reader_unavailable:'Reader unavailable.',reader_timeout:'Read timed out.',reader_failed:'Reader could not decode the file. Check compatibility and decoder.',reader_invalid:'Invalid reader response.',invalid_snapshot:'Unrecognized version or format.',invalid_relation:'Invalid relation.',duplicate_relation:'Relation already exists.',evidence_required:'Add evidence or a note for the action.',unknown_world:'Timeline unavailable.',rollback_or_same_time:'Diverging timeline or non-increasing timestamp: import as new timeline.',different_world:'Different world: import as new timeline.',progress_regressed:'Older quest state: import as new timeline.',discovery_regressed:'Discoveries regressed: import as new timeline.',unknown_time:'Unverifiable timestamp: import as new timeline.',watch_failed:'Auto-refresh stopped after three failed attempts. Select the slot again.',stale_snapshot:'The save or timeline changed. View refreshed: verify your selection and retry.',mutation_busy:'Reading in progress; retry when finished.',unexpected:'Operation failed.'} as Record<string,string>
  }
 };
 function App(){
  const [s,setS]=useState<State|null>(null),[picked,setPicked]=useState(''),[search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[zoom,setZoom]=useState(1);
  const [watch,setWatch]=useState(false),[slots,setSlots]=useState<Slot[]|null>(null),[settingsOpen,setSettingsOpen]=useState(false),[lastUndo,setLastUndo]=useState<string|null>(null);
- const [edit,setEdit]=useState<string|null>(null),[q,setQ]=useState('0'),[role,setRole]=useState<Role>('action'),[evidence,setEvidence]=useState('');
+ const [edit,setEdit]=useState<string|null>(null),[q,setQ]=useState('0'),[taskChoice,setTaskChoice]=useState('whole'),[role,setRole]=useState<Role>('action'),[evidence,setEvidence]=useState('');
  const [pending,setPending]=useState(false),[alias,setAlias]=useState('');
  const api=window.tlc;
  const update=async (promise:Promise<State>)=>{setPending(true);try{const next=await promise;setS(next);}finally{setPending(false);}};
  useEffect(()=>{let active=true;const load=()=>api.state().then(x=>{if(active)setS(x);});void load();const off=api.onChanged(()=>{void load();});return()=>{active=false;off();};},[api]);
  useEffect(()=>{document.documentElement.lang=s?.settings.language??'it';},[s?.settings.language]);
- useEffect(()=>{setPicked('');setEdit(null);setLastUndo(null);setEvidence('');setQ('0');},[s?.world,s?.view.snapshot?.savedAt]);
+ useEffect(()=>{setPicked('');setEdit(null);setLastUndo(null);setEvidence('');setQ('0');setTaskChoice('whole');setAlias('');},[s?.world,s?.view.revision]);
  const t=labels[s?.settings.language??'it'];
  const v=s?.view;
  const available=useMemo(()=>v?.locations.filter(l=>(!search||l.label.toLowerCase().includes(search.toLowerCase()))&&(filter==='all'||(filter==='open'&&l.open>0)||(filter==='partial'&&l.coverage==='partial')||(filter==='verified'&&l.coverage==='verified')))??[],[v,search,filter]);
  const selected=available.find(l=>l.key===picked)??available[0];
- const changeLocation=(key:string)=>{setPicked(key);setEdit(null);setEvidence('');setQ('0');setAlias('');};
+ const questSelection=v?.quests.find(x=>x.key===q);
+ const projectionRef:ProjectionRef={worldId:s?.world??null,revision:v?.revision??null};
+ const changeLocation=(key:string)=>{setPicked(key);setEdit(null);setEvidence('');setQ('0');setTaskChoice('whole');setAlias('');};
  const status=(x:Status)=>({completed:t.completed,inProgress:t.inProgress,unknown:t.unknownStatus})[x];
+ const removeRelation=(id:string)=>{setPending(true);api.remove(id,projectionRef).then(next=>{setS(next);if(!next.error)setLastUndo(id);}).finally(()=>setPending(false));};
+ const undoRelation=(id:string)=>{setPending(true);api.undo(id,projectionRef).then(next=>{setS(next);if(!next.error)setLastUndo(null);}).finally(()=>setPending(false));};
  const submit=()=>{
-  if(!selected)return;
-  const draft={poiKey:selected.key,questKey:q,role,evidence};
+  if(!selected||taskChoice==='missing')return;
+  const draft:Draft={...projectionRef,poiKey:selected.key,questKey:q,taskKey:taskChoice==='whole'?null:taskChoice,role,evidence};
   setPending(true);
   (edit?api.amend(edit,draft):api.annotate(draft)).then(next=>{
-   setS(next);if(!next.error){if(edit)setLastUndo(edit);setEdit(null);setEvidence('');}
+   setS(next);if(!next.error){if(edit)setLastUndo(edit);setEdit(null);setEvidence('');setTaskChoice('whole');}
   }).finally(()=>setPending(false));
  };
  if(!s||!v)return <main className="boot">{t.title} · {t.loading}</main>;
@@ -157,28 +163,29 @@ function App(){
     </section>
     <section className="panel detail" data-testid="poi-detail"><div className="section-head"><h2>{t.detail}</h2></div>
      {!selected?<p>{t.pickLocation}</p>:<>
-      <h2 className="detail-title">{selected.label}</h2><form className="alias-form" onSubmit={e=>{e.preventDefault();void update(api.rename(selected.key,alias));setAlias('');}}><label>{t.rename}<input maxLength={100} value={alias} placeholder={t.renameHint} onChange={e=>setAlias(e.target.value)}/></label><button className="ghost" type="submit" disabled={blocked}>{t.save}</button></form><div className="mini-stats"><span><strong>{selected.done}</strong><small>{t.complete}</small></span><span><strong>{selected.open}</strong><small>{t.openQuest}</small></span><span><strong>{selected.unknown}</strong><small>{t.unknown}</small></span></div>
+      <h2 className="detail-title" data-testid="poi-selected-title">{selected.label}</h2><form className="alias-form" onSubmit={e=>{e.preventDefault();void update(api.rename(selected.key,alias,projectionRef));setAlias('');}}><label>{t.rename}<input maxLength={100} value={alias} placeholder={t.renameHint} onChange={e=>setAlias(e.target.value)}/></label><button className="ghost" type="submit" disabled={blocked}>{t.save}</button></form><div className="mini-stats"><span><strong>{selected.done}</strong><small>{t.complete}</small></span><span><strong>{selected.open}</strong><small>{t.openQuest}</small></span><span><strong>{selected.unknown}</strong><small>{t.unknown}</small></span></div>
       <div className="coverage"><b>{selected.coverage==='verified'?`${t.verified} · ${selected.percentage}%`:t.partial}</b>{selected.coverage==='partial'&&<small>{t.coverage}</small>}</div>
       {!selected.entries.length&&<p className="muted">{t.noRelations}</p>}
       {(['action','activation','turnIn','observation'] as Role[]).map(r=>{
         const entries=selected.entries.filter(e=>e.role===r);if(!entries.length)return null;
         return <div key={r} className="relation-group"><h3>{({action:t.actions,activation:t.activations,turnIn:t.turnIns,observation:t.observations})[r]}</h3>
-         {entries.map(e=><article key={e.relationId} className="entry"><div><b>{e.label}</b><span className={'state '+e.status}>{status(e.status)}</span></div>
-          <small>{e.source==='manual'?t.manual:t.verifiedSource}{!e.buildMatch?' · '+t.oldBuild:''}</small>{e.evidence&&<p>{e.evidence}</p>}
-          {e.source==='manual'&&<div className="entry-actions"><button disabled={blocked} className="ghost" onClick={()=>{setEdit(e.relationId);setQ(e.questKey);setRole(e.role);setEvidence(e.evidence??'');}}>{t.amend}</button><button disabled={blocked} className="ghost" onClick={()=>{setLastUndo(e.relationId);void update(api.remove(e.relationId));}}>{t.remove}</button></div>}
+         {entries.map(e=><article key={e.relationId} className="entry"><div><b>{e.label}{e.taskSpecific?' · '+(e.taskLabel??t.taskMissing):''}</b><span className={'state '+e.status}>{status(e.status)}</span></div>
+          <small>{e.source==='manual'?t.manual:t.verifiedSource}{!e.buildMatch?' · '+t.oldBuild:''}</small>{e.taskSpecific&&<small>{e.taskAvailable?`${t.rawValue}: ${e.rawValue} · ${t.unverifiedTask}`:t.taskMissing}</small>}{e.evidence&&<p>{e.evidence}</p>}
+          {e.source==='manual'&&<div className="entry-actions"><button disabled={blocked} className="ghost" onClick={()=>{setEdit(e.relationId);setQ(e.questKey);setTaskChoice(e.taskSpecific?(e.taskKey??'missing'):'whole');setRole(e.role);setEvidence(e.evidence??'');}}>{t.amend}</button><button disabled={blocked} className="ghost" onClick={()=>removeRelation(e.relationId)}>{t.remove}</button></div>}
          </article>)}
         </div>;
       })}
       <form className="relation-form" onSubmit={e=>{e.preventDefault();submit();}}><h3>{edit?t.amend:t.addRelation}</h3>
-       <label>{t.chooseQuest}<select value={q} onChange={e=>setQ(e.target.value)}>{v.quests.map(q=><option key={q.key} value={q.key}>{q.label} · {status(q.status)}</option>)}</select></label>
+       <label>{t.chooseQuest}<select value={q} onChange={e=>{setQ(e.target.value);setTaskChoice('whole');}}>{v.quests.map(q=><option key={q.key} value={q.key}>{q.label} · {status(q.status)}</option>)}</select></label>
+       <label>{t.taskScope}<select value={taskChoice} onChange={e=>setTaskChoice(e.target.value)}><option value="whole">{t.wholeQuest}</option>{taskChoice==='missing'&&<option value="missing" disabled>{t.taskMissing}</option>}{questSelection?.tasks.map(o=><option key={o.key} value={o.key}>{o.label} · {t.rawValue}: {o.rawValue} · {t.unknownStatus}</option>)}</select></label>
        <label>{t.chooseRole}<select value={role} onChange={e=>setRole(e.target.value as Role)}>{(Object.keys(t.roles) as Role[]).map(r=><option value={r} key={r}>{t.roles[r]}</option>)}</select></label>
        <label>{t.evidence}<textarea value={evidence} maxLength={1000} rows={2} onChange={e=>setEvidence(e.target.value)} required={role==='action'}/></label>
-       <p className="muted">{t.evidenceHelp}</p><div className="entry-actions"><button type="submit" className="primary" disabled={blocked||!v.quests.length||(role==='action'&&!evidence.trim())}>{edit?t.save:t.confirm}</button>{edit&&<button type="button" className="ghost" onClick={()=>{setEdit(null);setEvidence('');}}>{t.cancel}</button>}{lastUndo&&<button type="button" className="ghost" disabled={blocked} onClick={()=>{void update(api.undo(lastUndo));setLastUndo(null);}}>{t.undo}</button>}</div>
+       <p className="muted">{t.evidenceHelp}</p><div className="entry-actions"><button type="submit" className="primary" disabled={blocked||!questSelection||taskChoice==='missing'||(role==='action'&&!evidence.trim())}>{edit?t.save:t.confirm}</button>{edit&&<button type="button" className="ghost" onClick={()=>{setEdit(null);setEvidence('');setTaskChoice('whole');}}>{t.cancel}</button>}{lastUndo&&<button type="button" className="ghost" disabled={blocked} onClick={()=>undoRelation(lastUndo)}>{t.undo}</button>}</div>
       </form>
      </>}
     </section>
    </div>
-   <section className="panel global"><div className="section-head"><h2>{t.global}</h2><span className="tag">{v.globalQuests.length}</span></div><p className="muted">{t.globalHint}</p><div className="quest-grid">{v.globalQuests.map(q=><article className="entry" key={q.key}><b>{q.label}</b><span className={'state '+q.status}>{status(q.status)}</span><small>{t.tasks}: {q.taskCount}</small></article>)}</div></section>
+   <section className="panel global"><div className="section-head"><h2>{t.global}</h2><span className="tag">{v.globalQuests.length}</span></div><p className="muted">{t.globalHint}</p><div className="quest-grid">{v.globalQuests.map(q=><article className="entry" key={q.key}><b>{q.label}</b><span className={'state '+q.status}>{status(q.status)}</span><small>{t.tasks}: {q.taskCount}</small>{q.tasks.length>0&&<details><summary>{t.tasks} · {t.unknownStatus}</summary><ul className="raw-tasks">{q.tasks.map(o=><li key={o.key}>{o.label}: {o.rawValue} ({t.rawValue})</li>)}</ul><small>{t.unverifiedTask}</small></details>}</article>)}</div></section>
   </main>}
   <footer>{t.version}</footer>
  </>;

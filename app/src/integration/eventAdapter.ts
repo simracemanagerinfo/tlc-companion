@@ -248,8 +248,8 @@ function validateEnvelope(v: unknown): Envelope {
   });
 }
 
-/** Validate the full input, atomically. No filesystem/network work. */
-export function parseEnvelope(input: Uint8Array | string): Envelope {
+/** Decode bounded UTF-8/JSON and reject duplicate properties. Not schema validation. */
+export function parseBoundedJson(input: Uint8Array | string): unknown {
   let source: string;
   if (typeof input === "string") {
     if (input.length > LIMITS.bytes || new TextEncoder().encode(input).byteLength > LIMITS.bytes) reject("oversize");
@@ -262,11 +262,16 @@ export function parseEnvelope(input: Uint8Array | string): Envelope {
   }
   try {
     checkJson(source);
-    return validateEnvelope(JSON.parse(source));
+    return JSON.parse(source) as unknown;
   } catch (error) {
     if (error instanceof AdapterValidationError) throw error;
     return reject("invalid_json");
   }
+}
+
+/** Validate the full event envelope, atomically. No filesystem/network work. */
+export function parseEnvelope(input: Uint8Array | string): Envelope {
+  return validateEnvelope(parseBoundedJson(input));
 }
 
 type SessionIdentity = Pick<Envelope, "producerId" | "producerVersion" | "gameBuild" |
