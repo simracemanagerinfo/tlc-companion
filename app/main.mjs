@@ -309,7 +309,7 @@ if(smokeMode){
      if(hasDetails)break;await new Promise(r=>setTimeout(r,200));
    }
    if(!hasDetails)throw new Error('detail_missing');
-   smokeLog('detail_rendered');
+   smokeLog(autoSmoke?'auto_import_rendered':'detail_rendered');
    if(wkSmokeFile){
      // CI-only synthetic fixture. Same bounded file reader and in-memory model as
      // the manual chooser; no mod process, DB merge, or external access.

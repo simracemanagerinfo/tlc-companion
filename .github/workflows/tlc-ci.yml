@@ -136,7 +136,7 @@ jobs:
           npm --prefix app run start -- --smoke-auto
           if ($LASTEXITCODE -ne 0) { throw "Auto import smoke failed" }
           $marker = Get-Content $env:TLC_SMOKE_RESULT_PATH -Raw | ConvertFrom-Json
-          if ($marker.status -ne 'PASS' -or $marker.phase -ne 'synthetic_file_imported_and_rendered') { throw "Auto smoke marker failed" }
+          if ($marker.status -ne 'PASS' -or $marker.phase -ne 'auto_import_rendered') { throw "Auto smoke marker failed" }
           if ((Get-FileHash $env:TLC_SMOKE_AUTO_SAVE -Algorithm SHA256).Hash -ne $before) { throw "Auto discovery modified input" }
       - name: Build unpublished candidate
         timeout-minutes: 12
