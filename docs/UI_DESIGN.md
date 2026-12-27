@@ -11,3 +11,7 @@ Esempio sintetico in italiano e inglese
 > 2 attività note completate · 1 in corso · copertura parziale
 >
 > 2 known activities completed · 1 in progress · partial coverage
+
+## Vista impianti
+
+Sezione separata dalla mappa del mondo: mappa 2D schematica dei macchinari con simboli originali, layout editabile, connessioni direzionali, proprietà del nodo, zoom, filtri per risorsa e riepilogo energetico/produttivo sincronizzato. Vedi [requisiti planner](ENERGY_PRODUCTION_PLANNER.md#mappa-impianti-2d-requisito-mvp). Disponibile anche senza partita selezionata; impostazioni anti-spoiler e accessibilità restano applicabili.
