@@ -112,6 +112,7 @@ export class Store {
     try{
       this.db.prepare('DELETE FROM relation_edits WHERE old_id IN (SELECT id FROM relations WHERE world=?) OR new_id IN (SELECT id FROM relations WHERE world=?)').run(world,world);
       this.db.prepare('DELETE FROM worlds WHERE id=?').run(world);
+      const bindings=this.get('saveBindings',[]);if(Array.isArray(bindings))this.set('saveBindings',bindings.filter(b=>b?.worldId!==world));
       this.db.exec('COMMIT');
     }catch(e){this.db.exec('ROLLBACK');throw e;}
     this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');

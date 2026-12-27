@@ -6,7 +6,7 @@ import type {PlannerApi} from './plannerTypes';
 type Lang='it'|'en';
 type Role='activation'|'action'|'turnIn'|'observation';
 type Status='completed'|'inProgress'|'unknown';
-type Settings={language:Lang;spoilers:boolean};
+type Settings={language:Lang;spoilers:boolean;autoLoad:boolean};
 type Relation={relationId:string;questKey:string;label:string;role:Role;status:Status;source:'manual'|'verified';evidence:string|null;buildMatch:boolean;taskSpecific:boolean;taskKey:string|null;taskLabel:string|null;rawValue:number|null;taskAvailable:boolean};
 type POI={key:string;label:string;coordinate:{x:number;y:number}|null;entries:Relation[];known:number;done:number;open:number;unknown:number;coverage:'verified'|'partial';percentage:number|null};
 type TaskObservation={key:string;label:string;rawValue:number;status:'unknown'};
@@ -15,22 +15,22 @@ type View={revision:number|null;snapshot:{gameBuild:string;formatVersion:number;
  totals:{locations:number;quests:number;complete:number;open:number;unknown:number;items:number;scans:number};comparison:{activated?:number;completed?:number;newLocations?:number;reason?:string}|null};
 type WatchkeeperSummary={source:'watchkeeper-export';contract:'0.1.0-beta.12';verification:'unverified';importedAt:string;questRecords:number|null;taskRecords:number|null;playerPositionPresent:boolean;shipPositionPresent:boolean;positionFrame:'unverified';gameBuildVerified:false;worldVerified:false};
 type WatchkeeperState={summary:WatchkeeperSummary|null;error:string|null;busy:boolean};
-type State={watchkeeper:WatchkeeperState;settings:Settings;worlds:{id:string;label:string}[];world:string|null;demo:boolean;selection:boolean;watch:boolean;busy:boolean;decoder:boolean;decoderBundled:boolean;error:string|null;view:View;needsNewWorld?:boolean};
+type State={watchkeeper:WatchkeeperState;settings:Settings;worlds:{id:string;label:string}[];world:string|null;demo:boolean;selection:boolean;selectionPending:boolean;importNotice:'auto_loaded'|'save_loaded'|null;watch:boolean;busy:boolean;decoder:boolean;decoderBundled:boolean;error:string|null;view:View;needsNewWorld?:boolean};
 type Slot={id:string;profile:number;slot:number;mtimeMs:number;size:number};
 type ProjectionRef={worldId:string|null;revision:number|null};
 type Draft=ProjectionRef&{poiKey:string;questKey:string;taskKey:string|null;role:Role;evidence:string};
 type Api=PlannerApi&{state:()=>Promise<State>;setSettings:(v:Settings)=>Promise<State>;selectWorld:(id:string)=>Promise<State>;pickSave:()=>Promise<State>;
- discover:()=>Promise<Slot[]>;chooseSave:(id:string)=>Promise<State>;importSave:(v:{newWorld:boolean;watch:boolean})=>Promise<State>;demo:()=>Promise<State>;
+ autoImport:()=>Promise<State>;discover:()=>Promise<Slot[]>;chooseSave:(id:string)=>Promise<State>;importSave:(v:{newWorld:boolean;watch:boolean})=>Promise<State>;demo:()=>Promise<State>;
  annotate:(v:Draft)=>Promise<State>;rename:(key:string,label:string,ref:ProjectionRef)=>Promise<State>;remove:(id:string,ref:ProjectionRef)=>Promise<State>;undo:(id:string,ref:ProjectionRef)=>Promise<State>;amend:(id:string,v:Draft)=>Promise<State>;
  selectDecoder:()=>Promise<State>;clearDecoder:()=>Promise<State>;pickWatchkeeper:()=>Promise<State>;forgetWatchkeeper:()=>Promise<State>;stopWatch:()=>Promise<State>;deleteWorld:()=>Promise<State>;refresh:()=>Promise<State>;onChanged:(fn:()=>void)=>()=>void};
 declare global {interface Window{tlc:Api;}}
 const labels={
  it:{
   title:'TLC Companion',sub:'Esplorazione consapevole · senza spoiler',offline:'Offline',safe:'Senza spoiler',raw:'ID visibili',settings:'Impostazioni',
-  open:'Apri salvataggio',find:'Cerca salvataggi',demo:'Prova demo',demoNotice:'DATI DIMOSTRATIVI · Nessun salvataggio reale utilizzato',
-  noSave:'Importa il tuo salvataggio',noSaveDetail:'Per capire cosa resta da fare in un luogo, seleziona un salvataggio di partita. I file originali non vengono mai modificati.',
+  open:'Apri salvataggio',find:'Cerca salvataggi',autoImport:'Carica ultimo salvataggio',autoOnStart:'Carica automaticamente il salvataggio più recente all’avvio',autoLoaded:'Ultimo salvataggio caricato automaticamente',saveLoaded:'Salvataggio importato',demo:'Prova demo',demoNotice:'DATI DIMOSTRATIVI · Nessun salvataggio reale utilizzato',
+  noSave:'Importa il tuo salvataggio',noSaveDetail:'Carica il salvataggio più recente nella cartella di The Last Caretaker oppure scegli un file. Gli originali non vengono mai modificati.',
   found:'Salvataggi trovati',noneFound:'Nessun salvataggio rilevato. Puoi selezionarne uno manualmente.',profile:'Profilo',slot:'Slot',close:'Chiudi',
-  fileChosen:'File selezionato. Scegli come importarlo:',newTimeline:'Nuova cronologia',sameTimeline:'Confermo: stessa partita',watch:'Aggiorna automaticamente questo slot stabile',
+  fileChosen:'File selezionato. Scegli come importarlo:',newTimeline:'Importa come nuova partita',sameTimeline:'Confermo: stessa partita',watch:'Aggiorna automaticamente questo slot stabile',
   watching:'Monitoraggio attivo',stopWatch:'Ferma monitoraggio',refresh:'Rileggi',loading:'Lettura in corso…',error:'Ultima lettura non riuscita. Mantengo l’ultima vista valida.',
   world:'Partita',selectWorld:'Seleziona cronologia',noWorld:'Nessuna partita',build:'Build',format:'Formato',updated:'Ultima istantanea',source:'File locale',
   locations:'Località scoperte',quest:'Missioni',complete:'Completate',openQuest:'In corso',unknown:'Stato incerto',items:'Oggetti scoperti',scans:'Scansioni',
@@ -54,14 +54,14 @@ const labels={
   wkErrors:{wk_invalid_file:'Seleziona un file JSON non vuoto.',wk_too_large:'File oltre il limite di 4 MiB.',wk_unstable:'Il file è cambiato durante la lettura. Riprova quando è stabile.',wk_invalid:'JSON o formato Watchkeeper non valido.',wk_unavailable:'Impossibile leggere il file locale.'} as Record<string,string>,
   spoilerWarning:'Mostrare gli identificativi interni può anticipare nomi e dettagli. Vuoi continuare?',language:'Lingua',version:'Candidato sperimentale · nessuna certificazione di completezza',
   roles:{action:'Azione',activation:'Attivazione',turnIn:'Consegna',observation:'Osservazione'},
-  errors:{invalid_save:'File non valido o Account.sav.',unstable:'Il file è ancora in scrittura.',reader_unavailable:'Lettore non disponibile.',reader_timeout:'Tempo massimo di lettura superato.',reader_failed:'Il lettore non ha decodificato il file. Verifica compatibilità e decoder.',reader_invalid:'Risposta del lettore non valida.',invalid_snapshot:'Versione o formato non riconosciuto.',invalid_relation:'Associazione non valida.',duplicate_relation:'Associazione già registrata.',evidence_required:'Aggiungi una prova o una nota per l’azione.',unknown_world:'Cronologia non disponibile.',rollback_or_same_time:'Cronologia divergente o timestamp non crescente: importa come nuova cronologia.',different_world:'Partita diversa: importa come nuova cronologia.',progress_regressed:'Stato missioni precedente: importa come nuova cronologia.',discovery_regressed:'Scoperte regredite: importa come nuova cronologia.',unknown_time:'Istante non verificabile: importa come nuova cronologia.',watch_failed:'Rilettura sospesa dopo tre tentativi falliti. Seleziona nuovamente lo slot.',stale_snapshot:'Il salvataggio o la cronologia sono cambiati. Vista aggiornata: verifica la selezione e riprova.',mutation_busy:'Lettura in corso; riprova quando termina.',unexpected:'Operazione non riuscita.'} as Record<string,string>
+  errors:{save_not_found:'Nessun salvataggio di partita trovato nella cartella standard. Puoi scegliere il file manualmente.',save_ambiguous:'Due salvataggi hanno la stessa data di modifica. Scegli quello corretto.',save_discovery_failed:'Impossibile leggere la cartella dei salvataggi.',save_unreadable:'Impossibile leggere il file. Verifica che il gioco abbia finito di scrivere.',decoder_missing:'Decoder assente o non accessibile; usa quello incluso.',decoder_failed:'Il decoder non è riuscito a leggere il salvataggio.',save_unsupported:'Formato del salvataggio non ancora supportato.',invalid_save:'File non valido o Account.sav.',unstable:'Il file è ancora in scrittura.',reader_unavailable:'Lettore non disponibile.',reader_timeout:'Tempo massimo di lettura superato.',reader_failed:'Il lettore non ha decodificato il file. Verifica compatibilità e decoder.',reader_invalid:'Risposta del lettore non valida.',invalid_snapshot:'Versione o formato non riconosciuto.',invalid_relation:'Associazione non valida.',duplicate_relation:'Associazione già registrata.',evidence_required:'Aggiungi una prova o una nota per l’azione.',unknown_world:'Cronologia non disponibile.',rollback_or_same_time:'Cronologia divergente o timestamp non crescente: importa come nuova cronologia.',different_world:'Partita diversa: importa come nuova cronologia.',progress_regressed:'Stato missioni precedente: importa come nuova cronologia.',discovery_regressed:'Scoperte regredite: importa come nuova cronologia.',unknown_time:'Istante non verificabile: importa come nuova cronologia.',watch_failed:'Rilettura sospesa dopo tre tentativi falliti. Seleziona nuovamente lo slot.',stale_snapshot:'Il salvataggio o la cronologia sono cambiati. Vista aggiornata: verifica la selezione e riprova.',mutation_busy:'Lettura in corso; riprova quando termina.',unexpected:'Operazione non riuscita.'} as Record<string,string>
  },
  en:{
   title:'TLC Companion',sub:'Explore with confidence · spoiler-free',offline:'Offline',safe:'Spoiler-safe',raw:'IDs visible',settings:'Settings',
-  open:'Open save',find:'Find saves',demo:'Try demo',demoNotice:'DEMONSTRATION DATA · No real save used',
-  noSave:'Import your save',noSaveDetail:'To see what remains at a location, select a world save. Original game files are never modified.',
+  open:'Open save',find:'Find saves',autoImport:'Load latest save',autoOnStart:'Automatically load latest save at startup',autoLoaded:'Latest save loaded automatically',saveLoaded:'Save imported',demo:'Try demo',demoNotice:'DEMONSTRATION DATA · No real save used',
+  noSave:'Import your save',noSaveDetail:'Load your most recent The Last Caretaker save automatically, or select a different save. Original files are never modified.',
   found:'Available saves',noneFound:'No saves found. You can select one manually.',profile:'Profile',slot:'Slot',close:'Close',
-  fileChosen:'File selected. Choose how to import it:',newTimeline:'New timeline',sameTimeline:'Confirm: same world',watch:'Automatically refresh this stable slot',
+  fileChosen:'File selected. Choose how to import it:',newTimeline:'Import as new world',sameTimeline:'Confirm: same world',watch:'Automatically refresh this stable slot',
   watching:'Auto-refresh on',stopWatch:'Stop monitoring',refresh:'Re-read',loading:'Reading save…',error:'Latest reading failed. Keeping the last valid view.',
   world:'World',selectWorld:'Select timeline',noWorld:'No world',build:'Build',format:'Format',updated:'Last snapshot',source:'Local file',
   locations:'Discovered locations',quest:'Quests',complete:'Completed',openQuest:'In progress',unknown:'Unknown status',items:'Discovered items',scans:'Scans',
@@ -85,7 +85,7 @@ const labels={
   wkErrors:{wk_invalid_file:'Select a nonempty JSON file.',wk_too_large:'File exceeds the 4 MiB limit.',wk_unstable:'The file changed while reading. Retry when stable.',wk_invalid:'Invalid JSON or Watchkeeper format.',wk_unavailable:'Unable to read the local file.'} as Record<string,string>,
   spoilerWarning:'Internal identifiers may reveal names and details. Continue?',language:'Language',version:'Experimental candidate · no completeness certification',
   roles:{action:'Action',activation:'Activation',turnIn:'Turn-in',observation:'Observation'},
-  errors:{invalid_save:'Invalid save or Account.sav.',unstable:'File is still being written.',reader_unavailable:'Reader unavailable.',reader_timeout:'Read timed out.',reader_failed:'Reader could not decode the file. Check compatibility and decoder.',reader_invalid:'Invalid reader response.',invalid_snapshot:'Unrecognized version or format.',invalid_relation:'Invalid relation.',duplicate_relation:'Relation already exists.',evidence_required:'Add evidence or a note for the action.',unknown_world:'Timeline unavailable.',rollback_or_same_time:'Diverging timeline or non-increasing timestamp: import as new timeline.',different_world:'Different world: import as new timeline.',progress_regressed:'Older quest state: import as new timeline.',discovery_regressed:'Discoveries regressed: import as new timeline.',unknown_time:'Unverifiable timestamp: import as new timeline.',watch_failed:'Auto-refresh stopped after three failed attempts. Select the slot again.',stale_snapshot:'The save or timeline changed. View refreshed: verify your selection and retry.',mutation_busy:'Reading in progress; retry when finished.',unexpected:'Operation failed.'} as Record<string,string>
+  errors:{save_not_found:'No world save found in the default folder. Select a file manually.',save_ambiguous:'Two saves have the same modification time. Choose the correct one.',save_discovery_failed:'Could not read the save folder.',save_unreadable:'Unable to read the file. Wait until the game has finished writing.',decoder_missing:'Decoder missing or inaccessible; use the bundled decoder.',decoder_failed:'The decoder could not read this save.',save_unsupported:'Save format is not supported yet.',invalid_save:'Invalid save or Account.sav.',unstable:'File is still being written.',reader_unavailable:'Reader unavailable.',reader_timeout:'Read timed out.',reader_failed:'Reader could not decode the file. Check compatibility and decoder.',reader_invalid:'Invalid reader response.',invalid_snapshot:'Unrecognized version or format.',invalid_relation:'Invalid relation.',duplicate_relation:'Relation already exists.',evidence_required:'Add evidence or a note for the action.',unknown_world:'Timeline unavailable.',rollback_or_same_time:'Diverging timeline or non-increasing timestamp: import as new timeline.',different_world:'Different world: import as new timeline.',progress_regressed:'Older quest state: import as new timeline.',discovery_regressed:'Discoveries regressed: import as new timeline.',unknown_time:'Unverifiable timestamp: import as new timeline.',watch_failed:'Auto-refresh stopped after three failed attempts. Select the slot again.',stale_snapshot:'The save or timeline changed. View refreshed: verify your selection and retry.',mutation_busy:'Reading in progress; retry when finished.',unexpected:'Operation failed.'} as Record<string,string>
  }
 };
 function App(){
@@ -134,25 +134,29 @@ function App(){
   <div hidden={!plannerOpen}>{plannerVisited&&<PlannerBoundary lang={s.settings.language}><Planner lang={s.settings.language} api={api}/></PlannerBoundary>}</div>
   <div hidden={plannerOpen}>
   <div className="toolbar">
-   <button className="primary" disabled={blocked} onClick={()=>void update(api.pickSave())}>＋ {t.open}</button>
+   <button className="primary" data-testid="auto-import" disabled={blocked} onClick={()=>void update(api.autoImport())}>{t.autoImport}</button>
+   <button className="secondary" disabled={blocked} onClick={()=>void update(api.pickSave())}>＋ {t.open}</button>
    <button className="secondary" disabled={blocked} onClick={()=>void api.discover().then(setSlots)}>{t.find}</button>
    <button className="ghost" disabled={blocked} data-testid="demo" onClick={()=>void update(api.demo())}>{t.demo}</button>
    <div className="spacer"/>
    <label>{t.world} <select value={s.demo?'demo':s.world??''} onChange={e=>void update(api.selectWorld(e.target.value))} disabled={blocked}><option value="">{t.selectWorld}</option>{s.demo&&<option value="demo">DEMO</option>}{s.worlds.map(w=><option key={w.id} value={w.id}>{w.label}</option>)}</select></label>
+   {s.selection&&!s.selectionPending&&!s.demo&&<button className="secondary" disabled={blocked} onClick={()=>void update(api.refresh())}>{t.refresh}</button>}
    {s.watch&&<><span className="tag good">{t.watching}</span><button className="ghost" onClick={()=>void update(api.stopWatch())}>{t.stopWatch}</button></>}
   </div>
   {s.demo&&<div className="notice" role="status">{t.demoNotice}</div>}
   {blocked&&<div className="progress" role="status">{t.loading}</div>}
   {s.error&&<div className="alert" role="alert">{t.errors[s.error]??t.errors.unexpected} <small>{v.snapshot?t.error:''}</small></div>}
-  {s.selection&&!s.demo&&<div className="selection"><strong>{t.fileChosen}</strong><label className="check"><input type="checkbox" checked={watch} onChange={e=>setWatch(e.target.checked)}/>{t.watch}</label>
+  {s.importNotice&&!s.error&&!s.demo&&<div data-testid="import-notice" className="notice" role="status">{s.importNotice==='auto_loaded'?t.autoLoaded:t.saveLoaded} · {v.totals.quests} {t.quest.toLowerCase()} · {v.totals.locations} {t.locations.toLowerCase()}</div>}
+  {s.selectionPending&&!s.demo&&<div className="selection"><strong>{t.fileChosen}</strong><label className="check"><input type="checkbox" checked={watch} onChange={e=>setWatch(e.target.checked)}/>{t.watch}</label>
     <button className="primary" disabled={blocked} onClick={()=>void update(api.importSave({newWorld:true,watch}))}>{t.newTimeline}</button>
     <button className="secondary" disabled={!s.world||blocked} onClick={()=>void update(api.importSave({newWorld:false,watch}))}>{t.sameTimeline}</button>
-    {s.watch&&<button className="secondary" disabled={blocked} onClick={()=>void update(api.refresh())}>{t.refresh}</button>}</div>}
+    </div>}
   {slots!==null&&<div className="panel modal" role="dialog" aria-modal="false" aria-label={t.found}><div className="section-head"><h2>{t.found}</h2><button className="ghost" onClick={()=>setSlots(null)}>{t.close}</button></div>
    {slots.length===0?<p>{t.noneFound}</p>:<div className="slot-list">{slots.map(x=><button className="secondary" key={x.id} onClick={()=>{setSlots(null);void update(api.chooseSave(x.id));}}>{t.profile} {x.profile} · {t.slot} {x.slot}<small>{date(x.mtimeMs)} · {(x.size/1024/1024).toFixed(1)} MB</small></button>)}</div>}
   </div>}
   {settingsOpen&&<section className="panel settings"><div className="section-head"><h2>{t.settings}</h2><button className="ghost" onClick={()=>setSettingsOpen(false)}>{t.close}</button></div>
    <label>{t.language} <select value={s.settings.language} onChange={e=>void update(api.setSettings({...s.settings,language:e.target.value as Lang}))}><option value="it">Italiano</option><option value="en">English</option></select></label>
+   <label className="check"><input type="checkbox" checked={s.settings.autoLoad} disabled={blocked} onChange={e=>void update(api.setSettings({...s.settings,autoLoad:e.target.checked}))}/>{t.autoOnStart}</label>
    <div><h3>{t.decoder}</h3><p>{t.decoderHelp}</p><span className="tag">{s.decoder?t.decoderConfigured:s.decoderBundled?t.decoderBundled:t.decoderMissing}</span> <button className="secondary" disabled={blocked} onClick={()=>void update(api.selectDecoder())}>{t.chooseDecoder}</button> <button className="ghost" disabled={!s.decoder||blocked} onClick={()=>void update(api.clearDecoder())}>{t.clearDecoder}</button></div>
    <div><h3>{t.privacy}</h3><p>{t.privacyHelp}</p><button className="danger" disabled={!s.world||s.demo||blocked} onClick={()=>void update(api.deleteWorld())}>{t.delete}</button></div>
    <div className="watchkeeper-panel" aria-label={t.wkTitle}>
@@ -168,7 +172,7 @@ function App(){
       <p>{t.wkNoJoin}</p></div>:<p className="muted">{t.wkNone}</p>}
    </div>
   </section>}
-  {!v.snapshot?<main className="empty panel"><div className="empty-icon">◎</div><h2>{t.noSave}</h2><p>{t.noSaveDetail}</p><button className="primary" disabled={blocked} onClick={()=>void update(api.pickSave())}>{t.open}</button></main>:
+  {!v.snapshot?<main className="empty panel"><div className="empty-icon">◎</div><h2>{t.noSave}</h2><p>{t.noSaveDetail}</p><button className="primary" disabled={blocked} onClick={()=>void update(api.autoImport())}>{t.autoImport}</button> <button className="secondary" disabled={blocked} onClick={()=>void update(api.pickSave())}>{t.open}</button></main>:
   <main>
    <div className="meta"><span>{t.build}: <b>{v.snapshot.gameBuild}</b></span><span>{t.format}: <b>{v.snapshot.formatVersion}</b></span><span>{t.updated}: <b>{date(v.snapshot.savedAt)}</b></span><span>◉ {t.source}</span></div>
    <div className="stats">

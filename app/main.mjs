@@ -8,7 +8,9 @@ import {existsSync,mkdtempSync} from 'node:fs';
 import {PlannerStore} from './plannerStore.mjs';
 import {Store} from './store.mjs';
 import {demoSnapshot} from './demo.mjs';
-import {discoverSaves,readSave} from './reader.mjs';
+import {discoverSaves,latestSave,readSave} from './reader.mjs';
+import {autoTarget,rememberSave} from './autoImport.mjs';
+import {chronology,normalizeSnapshot} from './core.mjs';
 import {WatchkeeperMemory} from './watchkeeperReader.mjs';
 import {writeSmokeMarker} from './smokeMarker.mjs';
 const here=path.dirname(fileURLToPath(import.meta.url));
@@ -18,8 +20,9 @@ const smokeFile=smokeIdx>=0?process.argv[smokeIdx+1]:null;
 const wkSmokeIdx=process.argv.indexOf('--smoke-watchkeeper');
 const wkSmokeFile=wkSmokeIdx>=0?process.argv[wkSmokeIdx+1]:null;
 const plannerSmoke=process.argv.includes('--smoke-planner');
-const smokeMode=smoke||smokeIdx>=0||wkSmokeIdx>=0||plannerSmoke;
-const markerRequested=smoke||smokeIdx>=0||plannerSmoke;
+const autoSmoke=process.argv.includes('--smoke-auto');
+const smokeMode=smoke||smokeIdx>=0||wkSmokeIdx>=0||plannerSmoke||autoSmoke;
+const markerRequested=smoke||smokeIdx>=0||plannerSmoke||autoSmoke;
 let smokeStage='entry',smokeTimer=null,smokeEnded=false,smokeFirstIPC=false;
 function smokeLog(stage){
   if(!smokeMode)return;
@@ -52,7 +55,9 @@ if(smokeMode){
   if((smokeIdx>=0&&!smokeFile)||(wkSmokeIdx>=0&&!wkSmokeFile))smokeExit(1,'missing_fixture');
 }
 let db, demoDb, plannerDb, win, world=null, demo=false, selection=null, watch=null, stamp=null, timer=null, busy=false, latestError=null, decoder=null;
-let settings={language:'it',spoilers:true};
+let settings={language:'it',spoilers:true,autoLoad:true};
+let selectionPending=false,importNotice=null;
+const saveBase=()=>{const local=autoSmoke?process.env.TLC_SMOKE_AUTO_LOCALAPPDATA:(process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local'));return local?path.join(local,'Voyage','Saved','SaveGames'):null;};
 let slots=new Map(),failedStamp=null,failedAttempts=0;
 const watchkeeperMemory=new WatchkeeperMemory();
 let wkSelecting=false;
@@ -63,13 +68,13 @@ const readerOptions=()=>({command:app.isPackaged?path.join(process.resourcesPath
  initialArgs:app.isPackaged?[]:['-m','parser'],cwd:app.isPackaged?process.resourcesPath:path.resolve(here,'..'),decoder:decoder||bundledDecoder()});
 function state() {
   const store=currentStore();
-  return {settings,worlds:db.worlds(),world,demo,selection:!!selection,watch:!!watch,busy,decoder:!!decoder,decoderBundled:!!bundledDecoder(),error:latestError,
+  return {settings,worlds:db.worlds(),world,demo,selection:!!selection,selectionPending,importNotice,watch:!!watch,busy,decoder:!!decoder,decoderBundled:!!bundledDecoder(),error:latestError,
     view:store.view(world,settings),watchkeeper:{...watchkeeperMemory.view(),busy:wkSelecting||watchkeeperMemory.busy}};
 }
 const changed=()=>{if(win&&!win.isDestroyed())win.webContents.send('tlc:changed');};
-const safeCode=e=>['invalid_save','unstable','reader_unavailable','reader_timeout','reader_failed','reader_invalid','invalid_snapshot','invalid_relation','duplicate_relation','evidence_required','unknown_world','watch_failed','stale_snapshot','mutation_busy'].includes(e?.message)?e.message:'unexpected';
+const safeCode=e=>['invalid_save','unstable','reader_unavailable','reader_timeout','reader_failed','reader_invalid','invalid_snapshot','invalid_relation','duplicate_relation','evidence_required','unknown_world','watch_failed','stale_snapshot','mutation_busy','save_not_found','save_ambiguous','save_discovery_failed','save_unreadable','decoder_missing','decoder_failed','save_unsupported'].includes(e?.message)?e.message:'unexpected';
 function stopWatch(){clearInterval(timer);timer=null;watch=null;stamp=null;failedStamp=null;failedAttempts=0;}
-function select(file){stopWatch();selection=file;latestError=null;return state();}
+function select(file){stopWatch();selection=file;selectionPending=true;importNotice=null;latestError=null;return state();}
 function startWatch(file,id,initialStamp) {
   stopWatch();watch={file,id};stamp=initialStamp;
   timer=setInterval(async ()=>{
@@ -85,10 +90,10 @@ function startWatch(file,id,initialStamp) {
     }catch{latestError='reader_failed';changed();}
   },4000);
 }
-async function importCurrent({newWorld=false,watch:autoWatch=false,automatic=false}={}) {
+async function importCurrent({newWorld=false,watch:autoWatch=false,automatic=false,autoLoad=false}={}) {
   if(busy||!selection||demo)return state();
-  busy=true;latestError=null;changed();
-  const chosen=selection;
+  busy=true;latestError=null;importNotice=null;changed();
+  const chosen=selection;let needsNewWorld=false;
   try {
     let result=null, failure=null;
     for(let i=0;i<3;i++){
@@ -96,16 +101,45 @@ async function importCurrent({newWorld=false,watch:autoWatch=false,automatic=fal
       catch(e){failure=e;if(e.message!=='unstable')throw e;}
     }
     if(!result)throw failure;
-    const outcome=db.import(result.snapshot,{worldId:newWorld?null:world});
-    if(outcome.needsNewWorld){latestError=outcome.reason;stopWatch();return {...state(),needsNewWorld:true};}
-    world=outcome.worldId;
-    db.set('activeWorld',world);
-    if(autoWatch&&!automatic)startWatch(chosen,world,result.stamp);
-    else if(automatic)stamp=result.stamp;
-    else stopWatch();
-    return state();
-  } catch(e) {latestError=safeCode(e);return state();}
+    const target=autoLoad?autoTarget(db,chosen,result.snapshot):newWorld?null:world;
+    // A replay of an old identical snapshot is still a rollback on a bound slot.
+    const previous=target?db.latest(target):null;
+    const incoming=normalizeSnapshot(result.snapshot);
+    const cmp=(autoLoad||automatic)&&previous&&incoming.contentHash!==previous.contentHash?chronology(previous,incoming):null;
+    const outcome=cmp&&!cmp.safe?{needsNewWorld:true,reason:cmp.reason}:db.import(result.snapshot,{worldId:target});
+    if(outcome.needsNewWorld){latestError=outcome.reason;selectionPending=true;needsNewWorld=true;stopWatch();}
+    else{
+      world=outcome.worldId;db.set('activeWorld',world);rememberSave(db,chosen,world);
+      selectionPending=false;importNotice=autoLoad?'auto_loaded':'save_loaded';
+      if(autoWatch&&!automatic)startWatch(chosen,world,result.stamp);
+      else if(automatic)stamp=result.stamp;
+      else stopWatch();
+    }
+  } catch(e) {latestError=safeCode(e);if(!automatic)selectionPending=true;}
   finally{busy=false;changed();}
+  return {...state(),needsNewWorld};
+}
+async function autoImportLatest(){
+  if(busy)return state();
+  busy=true;latestError=null;importNotice=null;changed();
+  let selected=null;
+  try{
+    const base=saveBase();if(!base)throw Error('save_not_found');
+    selected=latestSave(await discoverSaves(base));
+  }catch(e){latestError=safeCode(e);}
+  finally{busy=false;changed();}
+  if(!selected)return state();
+  if(demo){demo=false;world=db.get('activeWorld',null);}
+  select(selected.file);
+  return importCurrent({autoLoad:true,watch:true});
+}
+async function selectAndMaybeImport(file){
+  select(file);
+  if(!world)return importCurrent({newWorld:true,watch:true});
+  // Known file path is already explicitly bound; another file requires a clear choice.
+  const bindings=db.get('saveBindings',[]);
+  if(Array.isArray(bindings)&&bindings.some(b=>b?.file===file&&db.worlds().some(w=>w.id===b.worldId)))return importCurrent({autoLoad:true,watch:true});
+  return state();
 }
 function assertEditable(ref){
   if(busy)throw new Error('mutation_busy');
@@ -124,20 +158,21 @@ function register() {
   plannerHandle('planner-save',project=>plannerDb.save(project));
   plannerHandle('planner-delete',id=>plannerDb.delete(id));
   handle('state',()=>{if(smokeMode&&!smokeFirstIPC){smokeFirstIPC=true;smokeLog('ipc_state');}return state();});
-  handle('settings',v=>{settings={language:v?.language==='en'?'en':'it',spoilers:v?.spoilers!==false};db.set('settings',settings);return state();});
-  handle('world',id=>{if(!busy&&db.worlds().some(w=>w.id===id)){demo=false;world=id;stopWatch();selection=null;latestError=null;db.set('activeWorld',world);}return state();});
-  handle('pick',async()=>{if(busy)return state();const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'TLC Save',extensions:['sav']}]});if(!r.canceled){if(demo){demo=false;world=db.get('activeWorld',null);}return select(r.filePaths[0]);}return state();});
+  handle('settings',v=>{settings={language:v?.language==='en'?'en':'it',spoilers:v?.spoilers!==false,autoLoad:v?.autoLoad!==false};db.set('settings',settings);return state();});
+  handle('world',id=>{if(!busy&&db.worlds().some(w=>w.id===id)){demo=false;world=id;stopWatch();selection=null;selectionPending=false;importNotice=null;latestError=null;db.set('activeWorld',world);}return state();});
+  handle('pick',async()=>{if(busy)return state();const r=await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'TLC Save',extensions:['sav']}]});if(!r.canceled){if(demo){demo=false;world=db.get('activeWorld',null);}return selectAndMaybeImport(r.filePaths[0]);}return state();});
   handle('discover',async()=>{
-    slots.clear();const base=path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local'),'Voyage','Saved','SaveGames');
-    const found=await discoverSaves(base);
+    slots.clear();const base=saveBase();
+    let found;try{found=await discoverSaves(base);}catch(e){latestError=safeCode(e);changed();return [];}
     return found.map(({file,...metadata})=>{const id=randomUUID();slots.set(id,file);return {id,...metadata};});
   });
-  handle('choose',id=>{if(!busy&&slots.has(id)){if(demo){demo=false;world=db.get('activeWorld',null);}return select(slots.get(id));}return state();});
+  handle('choose',id=>{if(!busy&&slots.has(id)){if(demo){demo=false;world=db.get('activeWorld',null);}return selectAndMaybeImport(slots.get(id));}return state();});
+  handle('auto-import',()=>autoImportLatest());
   handle('import',v=>importCurrent({newWorld:v?.newWorld===true,watch:v?.watch===true}));
   handle('refresh',()=>importCurrent({newWorld:false,watch:!!watch,automatic:!!watch}));
   handle('watch-stop',()=>{stopWatch();return state();});
   handle('demo',()=>{
-    if(busy)return state();stopWatch();selection=null;latestError=null;demo=true;
+    if(busy)return state();stopWatch();selection=null;selectionPending=false;importNotice=null;latestError=null;demo=true;
     const existing=demoDb.worlds()[0];world=existing?.id??demoDb.import(demoSnapshot()).worldId;
     if(!existing){demoDb.annotate(world,{poiKey:'0',questKey:'0',role:'action',evidence:'Synthetic observation'});demoDb.annotate(world,{poiKey:'0',questKey:'1',role:'action',evidence:'Synthetic observation'});demoDb.annotate(world,{poiKey:'1',questKey:'2',role:'activation',evidence:'Synthetic observation'});}
     return state();
@@ -168,7 +203,7 @@ function register() {
   handle('delete-world',async()=>{
     if(!world||busy||demo)return state();const r=await dialog.showMessageBox(win,{type:'warning',buttons:settings.language==='it'?['Annulla','Cancella dati locali']:['Cancel','Delete local data'],defaultId:0,cancelId:0,
       message:settings.language==='it'?'Eliminare solo i dati della partita in TLC Companion?':'Delete only the local TLC Companion world data?'});
-    if(r.response===1){stopWatch();db.deleteWorld(world);world=null;db.set('activeWorld',null);selection=null;}return state();
+    if(r.response===1){stopWatch();db.deleteWorld(world);world=null;db.set('activeWorld',null);selection=null;selectionPending=false;importNotice=null;}return state();
   });
 }
 async function smokePlanner(){
@@ -217,7 +252,7 @@ db=new Store(path.join(app.getPath('userData'),'companion.sqlite'));demoDb=new S
 // An unavailable planner database may not block the independent mission P0 path.
 try{plannerDb=new PlannerStore(path.join(app.getPath('userData'),'planner.sqlite'));}catch{plannerDb=null;}
 smokeLog('database');
-settings=db.get('settings',settings);world=db.get('activeWorld',null);decoder=db.get('decoder',null);
+settings={...settings,...db.get('settings',{})};world=db.get('activeWorld',null);decoder=db.get('decoder',null);
 session.defaultSession.setPermissionRequestHandler((_wc,_perm,callback)=>callback(false));
 session.defaultSession.setPermissionCheckHandler(()=>false);
 session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_details,callback)=>callback({cancel:true}));
@@ -231,11 +266,18 @@ register();
 smokeLog('registered');
 await win.loadFile(path.join(here,'dist','index.html'));
 smokeLog('loaded');
+const startupImport=((!smokeMode&&settings.autoLoad)||autoSmoke)?autoImportLatest():null;
 if(smokeMode){
  try {
    // Actual renderer lifecycle and IPC. Standalone planner does not load a save or demo.
-   if(smoke||smokeFile||wkSmokeFile){
-   if(smokeFile){select(path.resolve(smokeFile));const r=await importCurrent({newWorld:true});
+   if(smoke||smokeFile||wkSmokeFile||autoSmoke){
+   if(autoSmoke){
+     const first=await startupImport;
+     if(first.error||!first.watch||first.selectionPending||first.view.totals.locations!==2||first.view.totals.quests!==2||first.importNotice!=='auto_loaded'||first.worlds.length!==1)throw Error('auto_import_failed');
+     const second=await autoImportLatest();
+     if(second.error||!second.watch||second.world!==first.world||second.view.revision!==first.view.revision||second.worlds.length!==1)throw Error('auto_import_failed');
+     smokeLog('auto_imported');
+   }else if(smokeFile){select(path.resolve(smokeFile));const r=await importCurrent({newWorld:true});
      if(!r.view.snapshot||r.error||r.view.totals.locations<1||r.view.totals.quests<1)throw new Error('parser_import_failed');
      changed();smokeLog('parser_imported');
    }else{
@@ -254,6 +296,10 @@ if(smokeMode){
      if(rendered)break;await new Promise(r=>setTimeout(r,200));
    }
    if(!rendered) throw new Error('renderer_projection_missing');
+   if(autoSmoke){
+     let notice=false;for(let i=0;i<50;i++){notice=await win.webContents.executeJavaScript('Boolean(document.querySelector("[data-testid=import-notice]"))');if(notice)break;await new Promise(r=>setTimeout(r,150));}
+     if(!notice)throw Error('auto_import_failed');
+   }
    smokeLog('rows_rendered');
    const title=await win.webContents.executeJavaScript(`(()=>{const row=[...document.querySelectorAll('[data-testid=poi-row]')].at(-1);const name=row?.querySelector('.poi-name')?.textContent?.replace('◉ ','').trim();row?.click();return name??'';})()`);
    if(!title)throw new Error('detail_missing');
@@ -289,8 +335,8 @@ if(smokeMode){
    }
    }
    if(plannerSmoke)await smokePlanner();
-   smokeExit(0,plannerSmoke?'planner_rendered_persisted':smokeFile?'synthetic_file_imported_and_rendered':'synthetic_demo_rendered');
- }catch(e){smokeExit(1,['parser_import_failed','renderer_not_ready','renderer_projection_missing','detail_missing','watchkeeper_import_failed','watchkeeper_not_rendered','watchkeeper_forget_failed','planner_smoke_failed'].includes(e?.message)?e.message:'smoke_failed');}
+   smokeExit(0,plannerSmoke?'planner_rendered_persisted':(smokeFile||autoSmoke)?'synthetic_file_imported_and_rendered':'synthetic_demo_rendered');
+ }catch(e){smokeExit(1,['auto_import_failed','parser_import_failed','renderer_not_ready','renderer_projection_missing','detail_missing','watchkeeper_import_failed','watchkeeper_not_rendered','watchkeeper_forget_failed','planner_smoke_failed'].includes(e?.message)?e.message:'smoke_failed');}
 }
 }).catch(()=>{
   if(smokeMode){smokeExit(1,'startup_failed');return;}

@@ -1,6 +1,6 @@
 {
   "name": "tlc-companion",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-alpha.4",
   "description": "Independent, offline progress companion for The Last Caretaker",
   "private": true,
   "type": "module",
@@ -50,7 +50,8 @@
       "dist-main/integration/**",
       "watchkeeperReader.mjs",
       "smokeMarker.mjs",
-      "plannerStore.mjs"
+      "plannerStore.mjs",
+      "autoImport.mjs"
     ],
     "extraResources": [
       {

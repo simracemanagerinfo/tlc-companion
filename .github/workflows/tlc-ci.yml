@@ -74,6 +74,19 @@ jobs:
           if ($snapshot.schemaVersion -ne 1 -or $snapshot.quests.Count -ne 2 -or $snapshot.discoveries.locations.Count -ne 2) { throw "Unexpected snapshot content" }
           if ((Get-FileHash $save -Algorithm SHA256).Hash -ne $before) { throw "Input modified" }
           "TLC_SMOKE_SAVE=$save" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          # Actual supplied saves contain root-level Steam-prefixed slots. Simulate
+          # this layout with synthetic files only, plus a nested old slot and Account.
+          $autoLocal = Join-Path $env:RUNNER_TEMP 'TLC synthetic LocalAppData'
+          $autoBase = Join-Path $autoLocal 'Voyage/Saved/SaveGames'
+          New-Item -ItemType Directory -Force (Join-Path $autoBase 'old profile') | Out-Null
+          $autoSave = Join-Path $autoBase 'synthetic_AutoSave_0.sav'
+          Copy-Item $save $autoSave
+          Set-Content (Join-Path $autoBase 'Account.sav') 'not a world'
+          Set-Content (Join-Path $autoBase 'old profile/older.sav') 'older invalid slot'
+          (Get-Item (Join-Path $autoBase 'old profile/older.sav')).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-1)
+          (Get-Item (Join-Path $autoBase 'Account.sav')).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(1)
+          "TLC_SMOKE_AUTO_LOCALAPPDATA=$autoLocal" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "TLC_SMOKE_AUTO_SAVE=$autoSave" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $wk = Join-Path $env:RUNNER_TEMP 'tlc-synthetic-watchkeeper.json'
           node app/scripts/make-watchkeeper-fixture.mjs $wk
           if ($LASTEXITCODE -ne 0) { throw "Synthetic Watchkeeper fixture generation failed" }
@@ -114,6 +127,17 @@ jobs:
           if (-not (Test-Path $env:TLC_SMOKE_RESULT_PATH)) { throw "Planner smoke marker missing" }
           $marker = Get-Content $env:TLC_SMOKE_RESULT_PATH -Raw | ConvertFrom-Json
           if ($marker.status -ne 'PASS' -or $marker.phase -ne 'planner_rendered_persisted') { throw "Planner standalone marker failed" }
+      - name: Automatic discovery and import (native Electron)
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $env:TLC_SMOKE_RESULT_PATH = Join-Path $env:RUNNER_TEMP 'tlc-auto-smoke.json'
+          $before = (Get-FileHash $env:TLC_SMOKE_AUTO_SAVE -Algorithm SHA256).Hash
+          npm --prefix app run start -- --smoke-auto
+          if ($LASTEXITCODE -ne 0) { throw "Auto import smoke failed" }
+          $marker = Get-Content $env:TLC_SMOKE_RESULT_PATH -Raw | ConvertFrom-Json
+          if ($marker.status -ne 'PASS' -or $marker.phase -ne 'synthetic_file_imported_and_rendered') { throw "Auto smoke marker failed" }
+          if ((Get-FileHash $env:TLC_SMOKE_AUTO_SAVE -Algorithm SHA256).Hash -ne $before) { throw "Auto discovery modified input" }
       - name: Build unpublished candidate
         timeout-minutes: 12
         run: npm --prefix app run package -- --publish never
@@ -137,22 +161,22 @@ jobs:
           if (-not (Test-Path $env:TLC_SMOKE_RESULT_PATH)) { throw "Unpacked smoke marker missing" }
           $marker = Get-Content $env:TLC_SMOKE_RESULT_PATH -Raw | ConvertFrom-Json
           if ($marker.status -ne 'PASS' -or $marker.phase -ne 'planner_rendered_persisted') { throw "Unpacked app marker failed" }
-      - name: Launch distributable portable EXE (fixture and Watchkeeper)
+      - name: Launch distributable portable EXE (auto discovery, Watchkeeper, planner)
         timeout-minutes: 5
         shell: pwsh
         run: |
           $portable = @(Get-ChildItem app/release -Filter '*.exe' -File)
           if ($portable.Count -ne 1) { throw "Expected one portable EXE" }
           $env:TLC_SMOKE_RESULT_PATH = Join-Path $env:RUNNER_TEMP 'tlc-portable-smoke-result.json'
-          $arguments = @('--smoke-save', ('"{0}"' -f $env:TLC_SMOKE_SAVE), '--smoke-watchkeeper', ('"{0}"' -f $env:TLC_SMOKE_WK), '--smoke-planner')
-          $before = (Get-FileHash $env:TLC_SMOKE_SAVE -Algorithm SHA256).Hash
+          $arguments = @('--smoke-auto', '--smoke-watchkeeper', ('"{0}"' -f $env:TLC_SMOKE_WK), '--smoke-planner')
+          $before = (Get-FileHash $env:TLC_SMOKE_AUTO_SAVE -Algorithm SHA256).Hash
           $wkBefore = (Get-FileHash $env:TLC_SMOKE_WK -Algorithm SHA256).Hash
           $p = Start-Process -FilePath $portable[0].FullName -ArgumentList $arguments -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Portable smoke process failed: $($p.ExitCode)" }
           if (-not (Test-Path $env:TLC_SMOKE_RESULT_PATH)) { throw "Portable smoke marker missing" }
           $marker = Get-Content $env:TLC_SMOKE_RESULT_PATH -Raw | ConvertFrom-Json
           if ($marker.status -ne 'PASS' -or $marker.phase -ne 'planner_rendered_persisted') { throw "Portable app marker failed" }
-          if ((Get-FileHash $env:TLC_SMOKE_SAVE -Algorithm SHA256).Hash -ne $before) { throw "Portable UI modified save input" }
+          if ((Get-FileHash $env:TLC_SMOKE_AUTO_SAVE -Algorithm SHA256).Hash -ne $before) { throw "Portable UI modified save input" }
           if ((Get-FileHash $env:TLC_SMOKE_WK -Algorithm SHA256).Hash -ne $wkBefore) { throw "Portable UI modified Watchkeeper input" }
       - name: Build unsigned MSIX development candidate (optional)
         timeout-minutes: 6
@@ -160,7 +184,7 @@ jobs:
         shell: pwsh
         run: |
           "MSIX build attempted, not yet verified" | Set-Content -Encoding utf8 app/release/MSIX-STATUS.txt
-          python qa/build_msix.py --source app/release/win-unpacked --output app/release/TLC-Companion-Dev-unsigned.msix --version 0.1.0.3
+          python qa/build_msix.py --source app/release/win-unpacked --output app/release/TLC-Companion-Dev-unsigned.msix --version 0.1.0.4
           if ($LASTEXITCODE -ne 0) {
             "MSIX NOT VERIFIED: build or archive validation failed" | Set-Content -Encoding utf8 app/release/MSIX-STATUS.txt
             throw "Optional MSIX build failed; portable candidate remains separate"
