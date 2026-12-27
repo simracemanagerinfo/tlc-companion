@@ -1,5 +1,5 @@
 # TLC Companion — proposta mappa-first, web LAN e fonti live
-27 dicembre 2026 — proposta di UX dopo la prova utente di Alpha 4. **Non è una nuova release.** Il prototipo in [prototypes/tlc-map-first.html](prototypes/tlc-map-first.html) usa esclusivamente dati e una carta inventati, senza asset del gioco o dati di Diego. In un browser locale si possono scegliere località, filtrare, aprire diario e impianti, spuntare checklist e scrivere note; nessuna persistenza, connessione o telemetria nel prototipo.
+27 dicembre 2026 — proposta di UX dopo la prova utente di Alpha 4. **Direzione grafica approvata da Diego alle 21:01 CET del 27/12.** **Non è una nuova release.** Il prototipo in [prototypes/tlc-map-first.html](prototypes/tlc-map-first.html) usa esclusivamente dati e una carta inventati, senza asset del gioco o dati di Diego. In un browser locale si possono scegliere località, filtrare, aprire diario e impianti, spuntare checklist e scrivere note; nessuna persistenza, connessione o telemetria nel prototipo.
 
 ## Problema del prodotto, non solo della grafica
 La Alpha 4 importa, normalizza e visualizza il salvataggio, con rilevamento iniziale e monitoraggio del file scelto ogni 4 secondi; la frequenza effettiva dei dati dipende quando il gioco scrive il file. Non è telemetria live. L'editor mostra identificativi neutri e una mappa senza coordinate verificate. Non è abbastanza utile per decidere se lasciare una località. Le 40 località scoperte e le 42 missioni riportate nell'ultimo campione reale dimostrano l'estrazione, non un'associazione missione-luogo o la copertura del catalogo. Non equiparare scoperta, visita, attività completata e bonifica totale.
@@ -32,8 +32,14 @@ Mantenere decoder, parser, database SQLite, import e motori esistenti. Separare 
 - Prototipo verificato in Chromium desktop 1440×900 e mobile 390×844: selezione schede, navigazione diario/impianti, checklist, niente overflow orizzontale. È solo dimostrazione di UX, non app operativa né server.
 
 ## Ordine consigliato
-A. Confermare la direzione mappa/diario con Diego; priorità leggibilità e dati reali, nessuna release Alpha 5 finché la UX non risponde al bisogno.
+A. Direzione mappa/diario approvata da Diego; priorità leggibilità e dati reali, nessuna release Alpha 5 finché la UX non risponde al bisogno.
 B. Catalogo e coordinate su campioni privati autorizzati, implementare mappa e scheda con stati corretti; regredire Alpha4.
 C. Servizio locale e browser condiviso con pairing opt-in (utilizzabile anche senza live).
 D. Prova e adattatore live read-only, indipendente e facoltativo, integrazione soltanto se verificata.
 E. P1 planner: UX e fonti dati; misurare su gioco reale prima di usare stime come dati del gioco.
+
+## Riferimento grafico approvato
+
+![Schermata desktop](screenshots/tlc-map-first-desktop.png)
+
+[Schermata mobile](screenshots/tlc-map-first-mobile.png) · [Prototipo interattivo](prototypes/tlc-map-first.html). Entrambe sono le immagini esatte consegnate al proprietario; solo dati dimostrativi. Nessuna modifica runtime. [Evidenza feed live](LIVE_FEED_EVIDENCE.md).
