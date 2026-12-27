@@ -17,3 +17,7 @@ Usare dati sintetici nella CI. Confrontare in locale i campioni autorizzati senz
 | Avvio senza rete, installazione, aggiornamento e rimozione | Funzioni locali disponibili e file del gioco invariati |
 
 Misurare tempi e picco di memoria su una partita grande. Confrontare hash dei salvataggi prima e dopo a gioco chiuso. Testare una nuova missione e un completamento con coppie prima/dopo quando disponibili. Elencare le prove non eseguite.
+
+## Planner energetico e produttivo
+
+Aggiungere alla CI i casi sintetici elencati nella [specifica del planner](ENERGY_PRODUCTION_PLANNER.md#criteri-di-accettazione-test-sintetici-riproducibili), test di indipendenza dal save, persistenza, accessibilità e regressione della protezione spoiler. Registrare separatamente misura reale per build e correttezza matematica dei test sintetici.

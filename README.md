@@ -8,6 +8,7 @@ Uno strumento indipendente per chi gioca a *The Last Caretaker* su Windows. La d
 
 - Una scheda per località con attività confermate, attività in corso e copertura del catalogo.
 - Una mappa 2D con filtri e un confronto tra salvataggi dello stesso mondo.
+- Pianificatore di impianti con consumi, autonomia, dimensionamento energetico e mappa schematica 2D (in progettazione).
 - Modalità senza spoiler attiva al primo avvio. Nomi e dettagli delle attività sconosciute restano nascosti.
 - Funzionamento offline, salvataggi aperti in sola lettura e nessuna telemetria.
 
@@ -20,6 +21,7 @@ Una visita, l'avvio di una missione e il completamento di un obiettivo sono even
 - [Formato dei salvataggi](docs/SAVE_FORMAT.md)
 - [Catalogo e criteri di verifica](docs/CATALOG.md)
 - [Interfaccia](docs/UI_DESIGN.md)
+- [Pianificatore energetico e produttivo](docs/ENERGY_PRODUCTION_PLANNER.md)
 - [Test](docs/TEST_PLAN.md) e [distribuzione](docs/RELEASE.md)
 - [Roadmap](ROADMAP.md) e [sicurezza](SECURITY.md)
 
