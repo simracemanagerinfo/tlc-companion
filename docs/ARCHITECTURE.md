@@ -18,3 +18,7 @@ Un'app desktop con interfaccia React e TypeScript, un processo separato per deco
 4. Integrazione manuale nel catalogo locale con revisione. Conservare sempre la provenienza.
 
 In caso di conflitto visualizzare un avviso con entrambe le fonti. Per lo stato persistito prevale il salvataggio valido selezionato. Nessun aggiornamento automatico della versione Store fuori dallo Store.
+
+## Planner indipendente
+
+Catalogo tecnico versionato, motore di bilancio puro e deterministico, modello locale dei progetti e del grafo di porte/connessioni separate dal SaveReader/ProgressEngine; UI React/TypeScript per schema 2D. Import eventuale da Snapshot/GameEvents tramite adattatore opzionale con provenienza e campi non disponibili espliciti, nessuna scrittura sul gioco. Vedi [specifica](ENERGY_PRODUCTION_PLANNER.md).
