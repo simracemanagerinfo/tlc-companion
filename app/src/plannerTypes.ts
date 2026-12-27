@@ -1,0 +1,14 @@
+export type Language='it'|'en';
+export type Params=Record<string,number|string|boolean|null|Record<string,unknown>>;
+export type Provenance={status:string;source?:string|null;build?:string|null;date?:string|null;method?:string|null};
+export type Node={id:string;type:string;label:string;x:number;y:number;rotation:number;quantity:number;enabled:boolean;utilization:number;params:Params;provenance:Record<string,Provenance>;maintenance?:Record<string,unknown>;zone?:string};
+export type Port={id:string;resource:string;direction:'in'|'out'|'both'};
+export type Endpoint={nodeId:string;portId:string};
+export type Connection={id:string;from:Endpoint;to:Endpoint};
+export type Project={schemaVersion:1;id:string;name:string;build:string;hours:number;margin:number;dayHours:number;nightHours:number;windFactor:number|null;solarFactor:number|null;nodes:Node[];connections:Connection[];maintenanceEnabled?:boolean;planRepairs?:boolean};
+export type Reply<T>={ok:true;value:T}|{ok:false;error:string};
+export type PlannerApi={plannerList:()=>Promise<Reply<Project[]>>;plannerSave:(project:Project)=>Promise<Reply<boolean>>;plannerDelete:(id:string)=>Promise<Reply<boolean>>};
+export type Network={id:string;resource:string;nodeIds:string[];production:number|null;consumption:number|null;balance:number|null;storage:number|null;capacity:number|null;autonomyHours:number|null;fillHours:number|null;peakConsumption?:number|null;unmet?:number|null;warnings?:string[]};
+export type PlanResult={conditional?:boolean;valid:boolean;errors:string[];warnings:string[];networks:Network[];nextStopHours:number|null;finalNetworks?:Network[];stops?:{hour:number;nodeId?:string;networkId?:string;reason:string}[];series?:{hour:number;networks:Network[]}[]};
+export const makeId=()=>globalThis.crypto.randomUUID();
+export const blankProject=(name:string):Project=>({schemaVersion:1,id:makeId(),name,build:'',hours:24,margin:.2,dayHours:12,nightHours:12,windFactor:null,solarFactor:null,nodes:[],connections:[],maintenanceEnabled:true,planRepairs:false});

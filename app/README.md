@@ -37,3 +37,9 @@ All files remain on the device. Raw saves are never copied into the SQLite datab
 ## Known limitations
 
 No verified full catalog, no certified real location relation, no official live integration, and no inferred task-completion percentage. The proximity helper requires calibrated thresholds and verified short-interval player observations, so it remains inactive without evidence. Manual associations can address recorded tasks, but raw task values never imply completion. Missing tasks remain unknown, and an individual task does not classify the full quest as local. No automatic release.
+
+## Energy and production planner (Alpha 3)
+
+Open the Planner tab without importing a save. Create a manual project, add machines and storage, connect compatible ports in the editable 2D schematic, adjust quantities and operating conditions, and inspect energy/resource balance, forecasts and sizing. Projects can be duplicated for scenarios, and are stored independently in a separate local SQLite database. The refinery example is synthetic and uses explicitly estimated/input rates; it is not measured game telemetry. Unknown values stay unknown, maintenance forecasts require explicit assumptions, and projected repair costs are separate from network simulation. No writes to game saves or live game integration.
+
+On Windows, `npm --prefix app run start -- --smoke-planner` checks a synthetic energy network, UI calculation and database persistence without a save. It may also be combined with both previous synthetic smoke arguments. CI checks the final generic phase marker and can capture a synthetic screenshot separately.

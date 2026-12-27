@@ -1,6 +1,8 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
+import {Planner,PlannerBoundary} from './planner';
+import type {PlannerApi} from './plannerTypes';
 type Lang='it'|'en';
 type Role='activation'|'action'|'turnIn'|'observation';
 type Status='completed'|'inProgress'|'unknown';
@@ -17,7 +19,7 @@ type State={watchkeeper:WatchkeeperState;settings:Settings;worlds:{id:string;lab
 type Slot={id:string;profile:number;slot:number;mtimeMs:number;size:number};
 type ProjectionRef={worldId:string|null;revision:number|null};
 type Draft=ProjectionRef&{poiKey:string;questKey:string;taskKey:string|null;role:Role;evidence:string};
-type Api={state:()=>Promise<State>;setSettings:(v:Settings)=>Promise<State>;selectWorld:(id:string)=>Promise<State>;pickSave:()=>Promise<State>;
+type Api=PlannerApi&{state:()=>Promise<State>;setSettings:(v:Settings)=>Promise<State>;selectWorld:(id:string)=>Promise<State>;pickSave:()=>Promise<State>;
  discover:()=>Promise<Slot[]>;chooseSave:(id:string)=>Promise<State>;importSave:(v:{newWorld:boolean;watch:boolean})=>Promise<State>;demo:()=>Promise<State>;
  annotate:(v:Draft)=>Promise<State>;rename:(key:string,label:string,ref:ProjectionRef)=>Promise<State>;remove:(id:string,ref:ProjectionRef)=>Promise<State>;undo:(id:string,ref:ProjectionRef)=>Promise<State>;amend:(id:string,v:Draft)=>Promise<State>;
  selectDecoder:()=>Promise<State>;clearDecoder:()=>Promise<State>;pickWatchkeeper:()=>Promise<State>;forgetWatchkeeper:()=>Promise<State>;stopWatch:()=>Promise<State>;deleteWorld:()=>Promise<State>;refresh:()=>Promise<State>;onChanged:(fn:()=>void)=>()=>void};
@@ -87,6 +89,7 @@ const labels={
  }
 };
 function App(){
+ const [plannerOpen,setPlannerOpen]=useState(false),[plannerVisited,setPlannerVisited]=useState(false);
  const [s,setS]=useState<State|null>(null),[picked,setPicked]=useState(''),[search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[zoom,setZoom]=useState(1);
  const [watch,setWatch]=useState(false),[slots,setSlots]=useState<Slot[]|null>(null),[settingsOpen,setSettingsOpen]=useState(false),[lastUndo,setLastUndo]=useState<string|null>(null);
  const [edit,setEdit]=useState<string|null>(null),[q,setQ]=useState('0'),[taskChoice,setTaskChoice]=useState('whole'),[role,setRole]=useState<Role>('action'),[evidence,setEvidence]=useState('');
@@ -127,6 +130,9 @@ function App(){
    <div className="badges"><span className="tag good">● {t.offline}</span><button className="tag" onClick={()=>{if(s.settings.spoilers&&!confirm(t.spoilerWarning))return;void update(api.setSettings({...s.settings,spoilers:!s.settings.spoilers}));}}>{s.settings.spoilers?'◉ '+t.safe:'○ '+t.raw}</button>
    <button className="ghost" data-testid="settings" onClick={()=>setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>⚙ {t.settings}</button></div>
   </header>
+  <nav className="pl-nav" aria-label={s.settings.language==='it'?'Sezioni':'Sections'}><button className={plannerOpen?'ghost':'secondary'} data-testid="planner-missions-tab" aria-pressed={!plannerOpen} onClick={()=>setPlannerOpen(false)}>{s.settings.language==='it'?'Missioni e salvataggi':'Quests and saves'}</button><button className={plannerOpen?'secondary':'ghost'} data-testid="planner-tab" aria-pressed={plannerOpen} onClick={()=>{setPlannerVisited(true);setPlannerOpen(true);}}>{s.settings.language==='it'?'Pianificatore impianti':'Plant planner'}</button></nav>
+  <div hidden={!plannerOpen}>{plannerVisited&&<PlannerBoundary lang={s.settings.language}><Planner lang={s.settings.language} api={api}/></PlannerBoundary>}</div>
+  <div hidden={plannerOpen}>
   <div className="toolbar">
    <button className="primary" disabled={blocked} onClick={()=>void update(api.pickSave())}>＋ {t.open}</button>
    <button className="secondary" disabled={blocked} onClick={()=>void api.discover().then(setSlots)}>{t.find}</button>
@@ -213,6 +219,7 @@ function App(){
    </div>
    <section className="panel global"><div className="section-head"><h2>{t.global}</h2><span className="tag">{v.globalQuests.length}</span></div><p className="muted">{t.globalHint}</p><div className="quest-grid">{v.globalQuests.map(q=><article className="entry" key={q.key}><b>{q.label}</b><span className={'state '+q.status}>{status(q.status)}</span><small>{t.tasks}: {q.taskCount}</small>{q.tasks.length>0&&<details><summary>{t.tasks} · {t.unknownStatus}</summary><ul className="raw-tasks">{q.tasks.map(o=><li key={o.key}>{o.label}: {o.rawValue} ({t.rawValue})</li>)}</ul><small>{t.unverifiedTask}</small></details>}</article>)}</div></section>
   </main>}
+  </div>
   <footer>{t.version}</footer>
  </>;
 }

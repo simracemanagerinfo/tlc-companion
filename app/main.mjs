@@ -5,6 +5,7 @@ import os from 'node:os';
 import {randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
 import {existsSync,mkdtempSync} from 'node:fs';
+import {PlannerStore} from './plannerStore.mjs';
 import {Store} from './store.mjs';
 import {demoSnapshot} from './demo.mjs';
 import {discoverSaves,readSave} from './reader.mjs';
@@ -16,8 +17,9 @@ const smokeIdx=process.argv.indexOf('--smoke-save');
 const smokeFile=smokeIdx>=0?process.argv[smokeIdx+1]:null;
 const wkSmokeIdx=process.argv.indexOf('--smoke-watchkeeper');
 const wkSmokeFile=wkSmokeIdx>=0?process.argv[wkSmokeIdx+1]:null;
-const smokeMode=smoke||smokeIdx>=0||wkSmokeIdx>=0;
-const markerRequested=smoke||smokeIdx>=0;
+const plannerSmoke=process.argv.includes('--smoke-planner');
+const smokeMode=smoke||smokeIdx>=0||wkSmokeIdx>=0||plannerSmoke;
+const markerRequested=smoke||smokeIdx>=0||plannerSmoke;
 let smokeStage='entry',smokeTimer=null,smokeEnded=false,smokeFirstIPC=false;
 function smokeLog(stage){
   if(!smokeMode)return;
@@ -49,7 +51,7 @@ if(smokeMode){
   smokeLog('test_path');
   if((smokeIdx>=0&&!smokeFile)||(wkSmokeIdx>=0&&!wkSmokeFile))smokeExit(1,'missing_fixture');
 }
-let db, demoDb, win, world=null, demo=false, selection=null, watch=null, stamp=null, timer=null, busy=false, latestError=null, decoder=null;
+let db, demoDb, plannerDb, win, world=null, demo=false, selection=null, watch=null, stamp=null, timer=null, busy=false, latestError=null, decoder=null;
 let settings={language:'it',spoilers:true};
 let slots=new Map(),failedStamp=null,failedAttempts=0;
 const watchkeeperMemory=new WatchkeeperMemory();
@@ -114,6 +116,13 @@ function register() {
     if(event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame)throw new Error('forbidden');
     try{return await fn(...args);}catch(e){latestError=safeCode(e);changed();return state();}
   });
+  const plannerHandle=(name,fn)=>ipcMain.handle('tlc:'+name,async(event,...args)=>{
+    if(event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame)throw Error('forbidden');
+    try{if(!plannerDb)throw Error('planner_storage_failed');return {ok:true,value:await fn(...args)};}catch(e){return {ok:false,error:['planner_limit','planner_invalid_document'].includes(e?.message)?e.message:'planner_storage_failed'};}
+  });
+  plannerHandle('planner-list',()=>plannerDb.list());
+  plannerHandle('planner-save',project=>plannerDb.save(project));
+  plannerHandle('planner-delete',id=>plannerDb.delete(id));
   handle('state',()=>{if(smokeMode&&!smokeFirstIPC){smokeFirstIPC=true;smokeLog('ipc_state');}return state();});
   handle('settings',v=>{settings={language:v?.language==='en'?'en':'it',spoilers:v?.spoilers!==false};db.set('settings',settings);return state();});
   handle('world',id=>{if(!busy&&db.worlds().some(w=>w.id===id)){demo=false;world=id;stopWatch();selection=null;latestError=null;db.set('activeWorld',world);}return state();});
@@ -162,6 +171,42 @@ function register() {
     if(r.response===1){stopWatch();db.deleteWorld(world);world=null;db.set('activeWorld',null);selection=null;}return state();
   });
 }
+async function smokePlanner(){
+  // Synthetic values, not game constants. All interactions target actual controls.
+  const before=JSON.stringify(currentStore().view(world,settings));
+  const js=code=>win.webContents.executeJavaScript(code);
+  const wait=async(code)=>{for(let i=0;i<50;i++){if(await js(code))return;await new Promise(r=>setTimeout(r,150));}throw Error('planner_smoke_failed');};
+  const click=async selector=>{await wait(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.disabled})()`);await js(`document.querySelector(${JSON.stringify(selector)}).click()`);};
+  const input=async(selector,value)=>{await wait(`Boolean(document.querySelector(${JSON.stringify(selector)}))`);await js(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});const prototype=e instanceof HTMLSelectElement?HTMLSelectElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(prototype,'value').set.call(e,${JSON.stringify(String(value))});e.dispatchEvent(new Event(e instanceof HTMLSelectElement?'change':'input',{bubbles:true}));})()`);};
+  await click('[data-testid=planner-tab]');
+  await click('[data-testid=planner-add]'); // consumer
+  await input('[data-testid=planner-param-activeKW]',5);
+  await input('[data-testid=planner-quantity]',2);
+  await input('[data-testid=planner-catalog]','source');
+  await click('[data-testid=planner-add]');
+  await input('[data-testid=planner-resource]','electricity');
+  await input('[data-testid=planner-param-ratePerHour]',8);
+  // Accessible property port buttons use the same checked connection action as SVG.
+  await click('[data-testid=planner-property-port-resource]');
+  await js(`document.querySelector('[data-testid=planner-port-power-in]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
+  await wait(`(()=>{const e=document.querySelector('[data-testid=planner-network]');return !!e&&e.dataset.balance==='-2'&&e.dataset.consumption==='10'&&document.querySelectorAll('[data-testid=planner-network]').length===1;})()`);
+  await click('[data-testid=planner-save]');
+  await wait(`(()=>{const e=document.querySelector('[data-testid=planner-save-status]');return !!e&&e.dataset.saved==='true';})()`);
+  const reopened=new PlannerStore(path.join(app.getPath('userData'),'planner.sqlite'));
+  try{const p=reopened.list()[0];if(!p||p.nodes.length!==2||p.connections.length!==1||p.nodes[0].quantity!==2||p.nodes[0].params.activeKW!==5||p.nodes[0].params.health!==null||p.nodes[1].params.ratePerHour!==8)throw Error('planner_smoke_failed');}finally{reopened.close();}
+  await win.loadFile(path.join(here,'dist','index.html'));
+  await click('[data-testid=planner-tab]');
+  await wait(`(()=>{const e=document.querySelector('[data-testid=planner-network]');return !!e&&e.dataset.balance==='-2'&&e.dataset.consumption==='10'&&document.querySelectorAll('[data-testid=planner-node]').length===2;})()`);
+  if(JSON.stringify(currentStore().view(world,settings))!==before)throw Error('planner_smoke_failed');
+  // Optional synthetic-only screenshot; no existing file may be replaced.
+  if(!smokeFile&&!wkSmokeFile&&!smoke&&process.env.TLC_PLANNER_SCREENSHOT_PATH){
+    const imagePath=process.env.TLC_PLANNER_SCREENSHOT_PATH;
+    if(!path.isAbsolute(imagePath)||path.extname(imagePath).toLowerCase()!=='.png')throw Error('planner_smoke_failed');
+    const image=await win.webContents.capturePage();
+    await fs.writeFile(imagePath,image.toPNG(),{flag:'wx'});
+  }
+  smokeLog('planner_rendered_persisted');
+}
 // Electron evaluates the ES module before application readiness. A top-level
 // await of app.whenReady() can deadlock the main entry module before the ready
 // event. Register the continuation synchronously; do not await it at module scope.
@@ -169,6 +214,8 @@ smokeLog('waiting_ready');
 app.whenReady().then(async()=>{
 smokeLog('ready');
 db=new Store(path.join(app.getPath('userData'),'companion.sqlite'));demoDb=new Store(':memory:');
+// An unavailable planner database may not block the independent mission P0 path.
+try{plannerDb=new PlannerStore(path.join(app.getPath('userData'),'planner.sqlite'));}catch{plannerDb=null;}
 smokeLog('database');
 settings=db.get('settings',settings);world=db.get('activeWorld',null);decoder=db.get('decoder',null);
 session.defaultSession.setPermissionRequestHandler((_wc,_perm,callback)=>callback(false));
@@ -186,7 +233,8 @@ await win.loadFile(path.join(here,'dist','index.html'));
 smokeLog('loaded');
 if(smokeMode){
  try {
-   // Actual renderer lifecycle and IPC, no screenshots/data logs. Synthetic demo separate from real save smoke.
+   // Actual renderer lifecycle and IPC. Standalone planner does not load a save or demo.
+   if(smoke||smokeFile||wkSmokeFile){
    if(smokeFile){select(path.resolve(smokeFile));const r=await importCurrent({newWorld:true});
      if(!r.view.snapshot||r.error||r.view.totals.locations<1||r.view.totals.quests<1)throw new Error('parser_import_failed');
      changed();smokeLog('parser_imported');
@@ -239,8 +287,10 @@ if(smokeMode){
      if(!forgotten||JSON.stringify(currentStore().view(world,settings))!==previous)throw new Error('watchkeeper_forget_failed');
      smokeLog('watchkeeper_rendered_and_forgotten');
    }
-   smokeExit(0,smokeFile?'synthetic_file_imported_and_rendered':'synthetic_demo_rendered');
- }catch(e){smokeExit(1,['parser_import_failed','renderer_not_ready','renderer_projection_missing','detail_missing','watchkeeper_import_failed','watchkeeper_not_rendered','watchkeeper_forget_failed'].includes(e?.message)?e.message:'smoke_failed');}
+   }
+   if(plannerSmoke)await smokePlanner();
+   smokeExit(0,plannerSmoke?'planner_rendered_persisted':smokeFile?'synthetic_file_imported_and_rendered':'synthetic_demo_rendered');
+ }catch(e){smokeExit(1,['parser_import_failed','renderer_not_ready','renderer_projection_missing','detail_missing','watchkeeper_import_failed','watchkeeper_not_rendered','watchkeeper_forget_failed','planner_smoke_failed'].includes(e?.message)?e.message:'smoke_failed');}
 }
 }).catch(()=>{
   if(smokeMode){smokeExit(1,'startup_failed');return;}
@@ -249,4 +299,4 @@ if(smokeMode){
   dialog.showErrorBox('TLC Companion','Impossibile avviare TLC Companion / Unable to start TLC Companion. I dati locali sono conservati / Local data is preserved.');
   app.exit(1);
 });
-app.on('window-all-closed',()=>{stopWatch();db?.close();demoDb?.close();app.quit();});
+app.on('window-all-closed',()=>{stopWatch();db?.close();demoDb?.close();plannerDb?.close();app.quit();});

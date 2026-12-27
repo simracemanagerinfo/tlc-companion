@@ -103,6 +103,17 @@ jobs:
       - name: Electron application smoke
         timeout-minutes: 3
         run: npm --prefix app run smoke -- --smoke-watchkeeper "$env:TLC_SMOKE_WK"
+      - name: Planner standalone without save (native Electron)
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $env:TLC_SMOKE_RESULT_PATH = Join-Path $env:RUNNER_TEMP 'tlc-planner-standalone-smoke.json'
+          $env:TLC_PLANNER_SCREENSHOT_PATH = Join-Path $env:RUNNER_TEMP 'TLC-Planner-preview.png'
+          npm --prefix app run start -- --smoke-planner
+          if ($LASTEXITCODE -ne 0) { throw "Planner standalone smoke failed" }
+          if (-not (Test-Path $env:TLC_SMOKE_RESULT_PATH)) { throw "Planner smoke marker missing" }
+          $marker = Get-Content $env:TLC_SMOKE_RESULT_PATH -Raw | ConvertFrom-Json
+          if ($marker.status -ne 'PASS' -or $marker.phase -ne 'planner_rendered_persisted') { throw "Planner standalone marker failed" }
       - name: Build unpublished candidate
         timeout-minutes: 12
         run: npm --prefix app run package -- --publish never
@@ -116,7 +127,7 @@ jobs:
             if (-not (Test-Path (Join-Path "app/release/win-unpacked/resources" $member))) { throw "Required packaged resource missing: $member" }
           }
           $env:TLC_SMOKE_RESULT_PATH = Join-Path $env:RUNNER_TEMP 'tlc-unpacked-smoke-result.json'
-          $arguments = @('--smoke-save', ('"{0}"' -f $env:TLC_SMOKE_SAVE), '--smoke-watchkeeper', ('"{0}"' -f $env:TLC_SMOKE_WK))
+          $arguments = @('--smoke-save', ('"{0}"' -f $env:TLC_SMOKE_SAVE), '--smoke-watchkeeper', ('"{0}"' -f $env:TLC_SMOKE_WK), '--smoke-planner')
           $wkBefore = (Get-FileHash $env:TLC_SMOKE_WK -Algorithm SHA256).Hash
           $before = (Get-FileHash $env:TLC_SMOKE_SAVE -Algorithm SHA256).Hash
           $process = Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru
@@ -125,7 +136,7 @@ jobs:
           if ((Get-FileHash $env:TLC_SMOKE_WK -Algorithm SHA256).Hash -ne $wkBefore) { throw "Packaged UI modified Watchkeeper input" }
           if (-not (Test-Path $env:TLC_SMOKE_RESULT_PATH)) { throw "Unpacked smoke marker missing" }
           $marker = Get-Content $env:TLC_SMOKE_RESULT_PATH -Raw | ConvertFrom-Json
-          if ($marker.status -ne 'PASS' -or $marker.phase -ne 'watchkeeper_rendered_and_forgotten') { throw "Unpacked app marker failed" }
+          if ($marker.status -ne 'PASS' -or $marker.phase -ne 'planner_rendered_persisted') { throw "Unpacked app marker failed" }
       - name: Launch distributable portable EXE (fixture and Watchkeeper)
         timeout-minutes: 5
         shell: pwsh
@@ -133,14 +144,14 @@ jobs:
           $portable = @(Get-ChildItem app/release -Filter '*.exe' -File)
           if ($portable.Count -ne 1) { throw "Expected one portable EXE" }
           $env:TLC_SMOKE_RESULT_PATH = Join-Path $env:RUNNER_TEMP 'tlc-portable-smoke-result.json'
-          $arguments = @('--smoke-save', ('"{0}"' -f $env:TLC_SMOKE_SAVE), '--smoke-watchkeeper', ('"{0}"' -f $env:TLC_SMOKE_WK))
+          $arguments = @('--smoke-save', ('"{0}"' -f $env:TLC_SMOKE_SAVE), '--smoke-watchkeeper', ('"{0}"' -f $env:TLC_SMOKE_WK), '--smoke-planner')
           $before = (Get-FileHash $env:TLC_SMOKE_SAVE -Algorithm SHA256).Hash
           $wkBefore = (Get-FileHash $env:TLC_SMOKE_WK -Algorithm SHA256).Hash
           $p = Start-Process -FilePath $portable[0].FullName -ArgumentList $arguments -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Portable smoke process failed: $($p.ExitCode)" }
           if (-not (Test-Path $env:TLC_SMOKE_RESULT_PATH)) { throw "Portable smoke marker missing" }
           $marker = Get-Content $env:TLC_SMOKE_RESULT_PATH -Raw | ConvertFrom-Json
-          if ($marker.status -ne 'PASS' -or $marker.phase -ne 'watchkeeper_rendered_and_forgotten') { throw "Portable app marker failed" }
+          if ($marker.status -ne 'PASS' -or $marker.phase -ne 'planner_rendered_persisted') { throw "Portable app marker failed" }
           if ((Get-FileHash $env:TLC_SMOKE_SAVE -Algorithm SHA256).Hash -ne $before) { throw "Portable UI modified save input" }
           if ((Get-FileHash $env:TLC_SMOKE_WK -Algorithm SHA256).Hash -ne $wkBefore) { throw "Portable UI modified Watchkeeper input" }
       - name: Build unsigned MSIX development candidate (optional)
@@ -149,7 +160,7 @@ jobs:
         shell: pwsh
         run: |
           "MSIX build attempted, not yet verified" | Set-Content -Encoding utf8 app/release/MSIX-STATUS.txt
-          python qa/build_msix.py --source app/release/win-unpacked --output app/release/TLC-Companion-Dev-unsigned.msix --version 0.1.0.2
+          python qa/build_msix.py --source app/release/win-unpacked --output app/release/TLC-Companion-Dev-unsigned.msix --version 0.1.0.3
           if ($LASTEXITCODE -ne 0) {
             "MSIX NOT VERIFIED: build or archive validation failed" | Set-Content -Encoding utf8 app/release/MSIX-STATUS.txt
             throw "Optional MSIX build failed; portable candidate remains separate"
@@ -174,6 +185,8 @@ jobs:
             Copy-Item $package.FullName candidate/
           }
           if (Test-Path app/release/MSIX-STATUS.txt) { Copy-Item app/release/MSIX-STATUS.txt candidate/ }
+          $preview = Join-Path $env:RUNNER_TEMP 'TLC-Planner-preview.png'
+          if (Test-Path $preview) { Copy-Item $preview candidate/ }
           Get-ChildItem candidate -File | ForEach-Object {
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)"
@@ -182,7 +195,7 @@ jobs:
             "Commit: ${{ github.sha }}"
             "Workflow: ${{ github.run_id }}"
             "Synthetic Windows tests only; real private saves and live game not tested in CI."
-            "Unsigned candidate, not an authorized release. Bundled decoder lztans 0.1.1; Windows unpacked and portable smoke use synthetic stored Kraken frames and synthetic Watchkeeper JSON, not real game saves or live mod data."
+            "Unsigned candidate, not an authorized release. Bundled decoder lztans 0.1.1; Windows unpacked and portable smoke use synthetic stored Kraken frames and synthetic Watchkeeper JSON and planner projects; not real game saves, actual machine rates, or live mod data."
           ) | Set-Content -Encoding utf8 candidate/BUILD-INFO.txt
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
