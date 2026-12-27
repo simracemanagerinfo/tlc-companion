@@ -13,3 +13,7 @@
 ## Estensioni
 
 Registrazioni, memorie, progetti, oggetti e segreti ricevono contatori distinti solo dopo verifica degli identificativi e dei totali. Statistiche personali, confronto tra versioni del catalogo e contributi anonimi tramite esportazione manuale seguono il tracciamento delle missioni. Nessun invio automatico.
+
+## Pianificatore energetico e produttivo (P1)
+
+Modulo approvato, autonomo dal tracciamento delle missioni e utilizzabile offline senza salvataggio. Dimensionamento energetico e risorse, autonomia, scenari giorno/notte, catalogo tecnico verificabile, mappa 2D editabile dei macchinari/progetti locali. Vedi [specifica e criteri di accettazione](ENERGY_PRODUCTION_PLANNER.md). Import macchinari da save solo previo riscontro delle capacità, come evoluzione.
