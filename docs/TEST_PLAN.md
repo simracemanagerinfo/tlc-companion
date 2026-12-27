@@ -21,3 +21,5 @@ Misurare tempi e picco di memoria su una partita grande. Confrontare hash dei sa
 ## Planner energetico e produttivo
 
 Aggiungere alla CI i casi sintetici elencati nella [specifica del planner](ENERGY_PRODUCTION_PLANNER.md#criteri-di-accettazione-test-sintetici-riproducibili), test di indipendenza dal save, persistenza, accessibilità e regressione della protezione spoiler. Registrare separatamente misura reale per build e correttezza matematica dei test sintetici.
+
+Includere anche i [test di deterioramento e manutenzione](ENERGY_PRODUCTION_PLANNER.md#criteri-di-accettazione-aggiuntivi-dati-sintetici-non-valori-del-gioco): salute, soglie, stato operativo, resa, budget riparazioni e scenari a dati ignoti. Separare misure con macchina attiva, rientro in zona e riavvio a gioco chiuso; documentare i risultati non verificati.

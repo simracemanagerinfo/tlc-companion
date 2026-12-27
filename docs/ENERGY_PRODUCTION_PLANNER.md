@@ -50,6 +50,41 @@ Modulo puro, deterministico e testabile indipendente dalla UI, da SaveReader e d
 - Generatori a combustibile: includere carburante richiesto e disponibilità del serbatoio; se producono anche gas considerare regole di arresto e/o sfiato solo se verificato. Non rappresentare un ciclo petrolio→benzina→elettricità come autosufficiente senza bilancio completo.
 - Presentare riepilogo per rete e per risorsa, grafico temporale di carica/consumo, colli di bottiglia, materiali/componenti mancanti se catalogati. Risultati etichettati come stima/simulazione, mai telemetria se non connessi al gioco.
 
+## Deterioramento e manutenzione (requisito P1 del planner)
+
+Obiettivo: confrontare configurazioni non solo per potenza nominale, ma anche per energia effettivamente erogata, affidabilità, autonomia prima della manutenzione e costo in materiali/energia/tempo. Vale per tutti i macchinari con usura documentata; primo confronto tra turbine Whisper/Cyclone/Typhoon e pannelli solari, inclusi Luminor, se noti nel catalogo dell'utente.
+
+### Dati e verifica
+
+- Estendere catalogo e istanze con durabilità attuale/massima (% visualizzata), eventuale usura per ora reale di funzionamento/movimento, dipendenza dal meteo e dallo stato operativo, funzione di resa in relazione alla salute, soglie di arresto, regole e materiali per riparazione (quantità per tipo, energia e tempo se misurabili), soglie configurabili di avviso/manutenzione. Conservare build, provenienza e stato di verifica per ogni campo.
+- Le note ufficiali Update 3.5 indicano una riduzione dell'usura delle turbine e una modifica del costo elettrico di riparazione. Esperienze comunitarie riportano manutenzione più frequente delle turbine (anche Typhoon) rispetto ai pannelli. Non trasformare queste osservazioni in tassi precisi, non assumere usura zero per Luminor, né un rapporto lineare universale tra durabilità e output. Verificare su Update 8/build selezionata prima di dichiarare i valori certi.
+- Fonti iniziali:
+  - https://steamcommunity.com/app/1783560/discussions/0/804596796626077049/?l=english (note ufficiali Update 3.5)
+  - https://steamcommunity.com/app/1783560/discussions/0/728028898691023122/ (esperienze Typhoon)
+  - https://steamcommunity.com/app/1783560/discussions/0/572667758936959721/ (esperienze usura)
+  - https://steamcommunity.com/app/1783560/discussions/0/581684470096299946/ (note ufficiali beta Update 6 sul recupero della simulazione dei moduli lontani; non prova l'usura a gioco chiuso).
+- Protocollo di misura: riparare a un livello noto e annotare build, tipo, durabilità iniziale/finale, tempo reale attivo, stato, vento/meteo, posizione relativa (evitare collisioni), output ai connettori, materiali ed energia prima/dopo una riparazione. Ripetere per turbine/pannelli e condizioni differenti. Separare macchine presenti e funzionanti da quelle inattive. Per fenomeni di ricaricamento/catch-up fare prove distinte: rientro dopo allontanamento in gioco, salvataggio/uscita completa/riavvio, controllo a parità di stato. Non assumere simulazione a gioco chiuso o degrado mentre una zona è scaricata senza verifica. Se non è possibile misurare, parametri manuali e scenari ipotetici chiaramente etichettati; valori ignoti non equivalgono a zero.
+- Eventuale importazione di durabilità, ultimi stati e materiali disponibili solo se ricavabili in modo verificato dalle fonti già ammesse. Nessuna lettura della memoria non documentata o intervento sul gioco per riparare automaticamente.
+
+### Motore e interfaccia
+
+- Simulare lo stato per macchina nel tempo con profilo di usura definito per build o utente, limitato a [0%,100%]. Applicare alla produzione la funzione di resa documentata/inserita; interrompere solo alle soglie note. Se non nota, mostrare la produzione nominale e dichiarare l'impossibilità di stimare la perdita effettiva; nessuna falsa precisione.
+- Calcolare il tempo alla soglia di manutenzione (per modello lineare esplicitamente selezionato: (durabilità attuale − soglia) / perdita percentuale in punti/ora, solo durante gli intervalli previsti dal modello), prossimi interventi su orizzonte configurabile, costo per intervento e aggregato in unità di ciascun materiale, energia e tempo quando noti. Se il costo dipende dal livello di danno, modellare fasce/curve documentate invece di una proporzione arbitraria. Permettere soglia programmata e budget materiali; simulare riparazione solo quando prevista e risorse sufficienti, senza toccare il gioco.
+- Confrontare scenario tutto solare + batterie, misto solare/eolico e prevalentemente eolico a parità di carico, margine, profilo meteo/giorno-notte e durata. Mostrare energia utile, deficit residui, numero di componenti, kWh accumulo, tempo di autonomia, perdite di resa, frequenza di interventi e fabbisogno materiali per l'intero orizzonte. Non convertire materiali in valuta inventata e non dichiarare sempre un vincitore con dati mancanti.
+- Nella mappa 2D mostrare a colpo d'occhio percentuale di salute e stato (normale, da riparare, critico, ignoto) con simboli/testo oltre al colore; filtro manutenzione, elenco interventi ordinabile per urgenza, proprietà con durabilità e perdita di resa, avvisi confrontabili con gli altri colli di bottiglia. Distinguere salute osservata, inserita e futura simulata.
+- La modalità base del planner resta funzionante se mancano dati di usura; consentire di escludere la simulazione di manutenzione dichiarandolo nel riepilogo. Nessuna dipendenza dal parser per il modello manuale.
+
+### Criteri di accettazione aggiuntivi (dati sintetici, non valori del gioco)
+
+| Caso | Esito |
+|---|---|
+| Turbina sintetica al 100%, perdita lineare 2 punti percentuali/ora di funzionamento, soglia 80% | Manutenzione dopo 10 ore attive; 5 ore attive + 5 spente lasciano 90% se usura configurata solo durante funzionamento. |
+| Turbina al 50%, funzione lineare sintetica di resa, 10 kW nominali, meteo al fattore 1 | Produzione 5 kW; il bilancio segnala l'eventuale deficit e aggiorna l'autonomia. Senza funzione verificata/inserita, non dedurre automaticamente 5 kW. |
+| 4 interventi previsti, ciascuno con 2 ferro e 1 rame | Budget aggregato 8 ferro e 4 rame; scorta insufficiente segnalata. Con costi ignoti risultato parziale; nessun costo zero inventato. |
+| Scenario solare ed eolico con uguale produzione nominale, profilo notturno/meteo e usura differenti | Confronto su energia utile, accumulo, deficit e materiali; niente raccomandazioni assolute se mancano parametri. |
+| Durabilità o tasso ignoto, cambio build, rientro dopo gioco chiuso non verificato | Stato ignoto/stima esplicita, nessuna perdita applicata come fatto certo; planner base disponibile. |
+| Riparazione simulata, salvataggio/riapertura progetto, filtro mappa 2D | Stato, previsione e budget coerenti; nessuna modifica al salvataggio reale. |
+
 ## Criteri di accettazione (test sintetici riproducibili)
 
 | Caso | Esito |
